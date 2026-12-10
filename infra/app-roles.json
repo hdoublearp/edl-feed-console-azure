@@ -1,0 +1,22 @@
+[
+  {
+    "allowedMemberTypes": [
+      "User"
+    ],
+    "displayName": "EDL Operator",
+    "description": "Add, edit and purge entries in the EDL feeds.",
+    "id": "e3b03378-2288-42bc-b569-f793a993d629",
+    "isEnabled": true,
+    "value": "EDL.Operator"
+  },
+  {
+    "allowedMemberTypes": [
+      "User"
+    ],
+    "displayName": "EDL Admin",
+    "description": "Everything an operator can do; reserve feeds for this role in access.json.",
+    "id": "eda0eb1c-97a6-4a45-b880-09639f77ba89",
+    "isEnabled": true,
+    "value": "EDL.Admin"
+  }
+]

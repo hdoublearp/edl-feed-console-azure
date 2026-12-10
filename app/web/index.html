@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>EDL Feed Console</title>
+<link rel="stylesheet" href="app.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<header class="appbar">
+  <div class="appbar__brand">
+    <svg class="appbar__logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5.2 3.4 9.7 8 11 4.6-1.3 8-5.8 8-11V5l-8-3Zm0 2.1 6 2.3V11c0 4.1-2.5 7.8-6 9-3.5-1.2-6-4.9-6-9V6.4l6-2.3Zm-1 4.4v3H8v2h3v3h2v-3h3v-2h-3v-3h-2Z"/></svg>
+    <div>
+      <div class="appbar__title">EDL Feed Console</div>
+      <div class="appbar__sub" id="repoName">External dynamic list block requests</div>
+    </div>
+  </div>
+  <div class="appbar__actions">
+    <span class="status" id="policyStatus"><span class="status__dot"></span><span id="policyStatusText">Loading policy</span></span>
+    <button class="btn btn--tonal" id="viewerBtn" type="button" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14h18V5H3Zm6 12H5v-2h4v2Zm0-4H5v-2h4v2Zm0-4H5V7h4v2Zm10 8h-8v-2h8v2Zm0-4h-8v-2h8v2Zm0-4h-8V7h8v2Z"/></svg>
+      IOC viewer
+    </button>
+    <button class="btn btn--outlined" id="purgeBtn" type="button" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 16h4v2h-4v-2Zm0-8h7v2h-7V8Zm0 4h6v2h-6v-2ZM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10ZM14 5h-3l-1-1H6L5 5H2v2h12V5Z"/></svg>
+      Purge stale
+    </button>
+    <button class="btn btn--text" id="logBtn" type="button" disabled>Request log</button>
+    <span class="who" id="who" hidden><span id="whoName"></span> · <a id="signOut" href="/.auth/logout">Sign out</a></span>
+    <button class="iconbtn" id="themeBtn" type="button" aria-label="Switch theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path id="themeIcon" d=""/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="card" aria-labelledby="reqTitle">
+    <div class="card__head">
+      <h1 class="card__title" id="reqTitle">New block request</h1>
+      <span class="tag" id="feedTag">TEMP</span>
+    </div>
+
+    <div class="grid2">
+      <div class="field field--select">
+        <select id="feed" data-label="Feed"></select>
+      </div>
+      <div class="field field--select" id="ttlField">
+        <select id="ttl" data-label="Block duration"></select>
+      </div>
+      <div class="field field--select">
+        <select id="category" data-label="Threat category"></select>
+      </div>
+      <div class="field field--select">
+        <select id="source" data-label="Detection source"></select>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <label class="field field--text">
+        <input id="ticket" type="text" placeholder=" " maxlength="60" autocomplete="off" spellcheck="false">
+        <span class="field__label">Ticket / case reference (optional)</span>
+      </label>
+      <label class="field field--text">
+        <input id="reason" type="text" placeholder=" " autocomplete="off">
+        <span class="field__label">Reason</span>
+        <span class="field__count" id="reasonCount"></span>
+      </label>
+    </div>
+
+    <label class="field field--text field--area">
+      <textarea id="ips" rows="9" placeholder=" " spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <span class="field__label">Indicators (IPs or CIDRs)</span>
+    </label>
+    <p class="helper">One per line, or separated by commas or spaces. Defanged input such as <code>203.0.113[.]7</code> is refanged automatically.</p>
+
+    <fieldset class="targets" id="targetsRow" hidden>
+      <legend>List in</legend>
+      <div class="targets__opts" id="targets"></div>
+      <p class="helper" id="targetsHelp"></p>
+    </fieldset>
+
+    <label class="check" id="permConfirmRow" hidden>
+      <input type="checkbox" id="permConfirm">
+      <span class="check__box" aria-hidden="true"></span>
+      <span>I understand these entries will be blocked <strong>permanently</strong> until someone removes them by hand.</span>
+    </label>
+
+    <div class="actions">
+      <button class="btn btn--text" id="clearBtn" type="button">Clear</button>
+      <button class="btn btn--filled" id="reviewBtn" type="button" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>
+        Review &amp; submit
+      </button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="valTitle">
+    <div class="card__head">
+      <h2 class="card__title" id="valTitle">Live validation</h2>
+      <button class="btn btn--text btn--small" id="stripBtn" type="button" hidden>Remove rejected</button>
+    </div>
+    <div class="stats">
+      <div class="stat stat--ok"><div class="stat__num" id="nOk">0</div><div class="stat__label">Accepted</div></div>
+      <div class="stat stat--bad"><div class="stat__num" id="nBad">0</div><div class="stat__label">Rejected</div></div>
+      <div class="stat stat--dup"><div class="stat__num" id="nDup">0</div><div class="stat__label">Duplicate</div></div>
+    </div>
+    <ul class="results" id="results" aria-live="polite"></ul>
+    <div class="empty" id="empty">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 0 1 6.3 12.9L7.1 5.7A8 8 0 0 1 12 4ZM5.7 7.1l11.2 11.2A8 8 0 0 1 5.7 7.1Z"/></svg>
+      <p>Paste indicators to check them against the never-block policy.</p>
+    </div>
+  </section>
+
+  <section class="card card--wide" aria-labelledby="polTitle">
+    <div class="card__head">
+      <h2 class="card__title" id="polTitle">Never-block policy</h2>
+      <span class="muted" id="polMeta"></span>
+    </div>
+    <p class="helper">Anything that touches these ranges is refused here and again by the workflow before it reaches the feed. <span id="exemptNote" hidden>Ranges shown in green are allowed in the selected feed.</span></p>
+    <div class="policy" id="policy"></div>
+  </section>
+
+  <section class="card card--wide pipeline" aria-label="How a request is processed">
+    <div class="step"><span class="step__n">01</span><div><strong>Validate</strong><span>This page checks every entry</span></div></div>
+    <div class="step"><span class="step__n">02</span><div><strong>Submit</strong><span>Sent to the console service under your organization sign-in</span></div></div>
+    <div class="step"><span class="step__n">03</span><div><strong>Authorize</strong><span>Service checks your role and re-validates every entry</span></div></div>
+    <div class="step"><span class="step__n">04</span><div><strong>Publish</strong><span>Managed identity writes to the feed blob and the audit log</span></div></div>
+  </section>
+</main>
+
+<dialog class="dialog" id="reviewDialog" aria-labelledby="dlgTitle">
+  <h2 class="dialog__title" id="dlgTitle">Review request</h2>
+  <dl class="summary" id="summary"></dl>
+  <pre class="preview" id="preview"></pre>
+  <p class="helper" id="dlgHelp">Submitting writes to the feed immediately and records the request under your name.</p>
+  <div class="actions">
+    <button class="btn btn--text" id="dlgCancel" type="button">Cancel</button>
+    <button class="btn btn--filled" id="dlgSubmit" type="button">Submit</button>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="purgeDialog" aria-labelledby="purgeTitle">
+  <h2 class="dialog__title" id="purgeTitle">Purge stale entries now?</h2>
+  <p>This removes only entries whose block duration has already passed, from these feeds: <strong id="purgeFeeds"></strong>.</p>
+  <ul class="plain">
+    <li>Entries still inside their block duration stay.</li>
+    <li>The permanent feed is not touched.</li>
+    <li>Entries added to a feed by hand, outside this console, stay.</li>
+  </ul>
+  <p class="helper">Expired entries are also removed automatically every hour; use this when you don't want to wait.</p>
+  <div class="actions">
+    <button class="btn btn--text" id="purgeCancel" type="button">Cancel</button>
+    <button class="btn btn--filled" id="purgeSubmit" type="button">Purge now</button>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog--wide" id="logDialog" aria-labelledby="logTitle">
+  <div class="viewer__head">
+    <h2 class="dialog__title" id="logTitle">Request log</h2>
+    <span class="muted" id="logMeta"></span>
+  </div>
+  <div class="sheet sheet--log">
+    <table>
+      <thead><tr><th>When (UTC)</th><th>Who</th><th>Action</th><th>Feed</th><th>Outcome</th><th>Detail</th><th>Request</th></tr></thead>
+      <tbody id="logBody"></tbody>
+    </table>
+    <div class="empty" id="logEmpty" hidden><p>No requests in the last two months.</p></div>
+  </div>
+  <p class="helper">The most recent 50 requests, including refused ones. The full record is kept in the ledger container.</p>
+  <div class="actions">
+    <button class="btn btn--text" id="logRefresh" type="button">Refresh</button>
+    <button class="btn btn--filled" id="logClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="progressDialog" aria-labelledby="progressTitle">
+  <h2 class="dialog__title" id="progressTitle">Submitting</h2>
+  <ol class="steps" id="progressSteps"></ol>
+  <pre class="preview" id="progressResult" hidden></pre>
+  <div class="actions">
+    <button class="btn btn--filled" id="progressClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog--wide" id="viewerDialog" aria-labelledby="viewerTitle">
+  <div class="viewer__head">
+    <h2 class="dialog__title" id="viewerTitle">IOC viewer</h2>
+    <span class="muted" id="viewerMeta"></span>
+  </div>
+  <div class="viewer__bar">
+    <div class="tabs" id="viewerTabs" role="tablist"></div>
+    <input class="viewer__filter" id="viewerFilter" type="search" placeholder="Filter" autocomplete="off" spellcheck="false" aria-label="Filter rows">
+    <button class="btn btn--text btn--small" id="viewerAdd" type="button">Add row</button>
+    <button class="btn btn--text btn--small" id="viewerCsv" type="button">Download CSV</button>
+    <button class="btn btn--text btn--small" id="viewerRefresh" type="button">Refresh</button>
+  </div>
+  <div class="sheet" id="viewerSheet">
+    <table>
+      <thead><tr><th>#</th><th>Indicator</th><th>Reason</th><th id="viewerDirHead" hidden>Listed in</th><th>Expires</th><th>Added by</th><th>Added</th><th>Req</th><th></th></tr></thead>
+      <tbody id="viewerBody"></tbody>
+    </table>
+    <div class="empty" id="viewerEmpty" hidden><p id="viewerEmptyText"></p></div>
+  </div>
+  <p class="helper" id="viewerNote"></p>
+  <div class="actions">
+    <span class="viewer__changes" id="viewerChanges"></span>
+    <button class="btn btn--text" id="viewerClose" type="button">Close</button>
+    <button class="btn btn--text" id="viewerDiscard" type="button" disabled>Discard changes</button>
+    <button class="btn btn--filled" id="viewerSave" type="button" disabled>Save</button>
+  </div>
+</dialog>
+
+<div class="snackbar" id="snackbar" role="status"></div>
+
+<script src="validate.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

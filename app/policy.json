@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "max_entries": 100,
+  "max_reason_length": 300,
+  "allow_ipv6": true,
+  "min_prefix": {
+    "v4": 24,
+    "v6": 64
+  },
+  "feeds": [
+    {"id": "temp", "label": "Temporary IOC", "hint": "Auto-expires after the chosen duration", "ttl": true},
+    {"id": "perm", "label": "Permanent IOC", "hint": "Stays blocked until manually removed", "ttl": false},
+    {"id": "isolation", "label": "Isolation", "hint": "Organization hosts allowed; inbound, outbound or both; auto-expires", "ttl": true,
+     "exempt": ["198.51.100.0/24", "203.0.113.0/24"],
+     "targets": [{"id": "inbound", "label": "Inbound"}, {"id": "outbound", "label": "Outbound"}]}
+  ],
+  "default_ttl_hours": 24,
+  "ttl_hours": [
+    {
+      "hours": 1,
+      "label": "1 hour"
+    },
+    {
+      "hours": 4,
+      "label": "4 hours"
+    },
+    {
+      "hours": 12,
+      "label": "12 hours"
+    },
+    {
+      "hours": 24,
+      "label": "24 hours"
+    },
+    {
+      "hours": 72,
+      "label": "3 days"
+    },
+    {
+      "hours": 168,
+      "label": "7 days"
+    },
+    {
+      "hours": 336,
+      "label": "14 days"
+    },
+    {
+      "hours": 720,
+      "label": "30 days"
+    },
+    {
+      "hours": 2160,
+      "label": "90 days"
+    }
+  ],
+  "categories": [
+    {
+      "id": "c2",
+      "label": "Command & control"
+    },
+    {
+      "id": "phishing",
+      "label": "Phishing / credential harvesting"
+    },
+    {
+      "id": "bruteforce",
+      "label": "Brute force / password spray"
+    },
+    {
+      "id": "scanning",
+      "label": "Scanning / reconnaissance"
+    },
+    {
+      "id": "malware",
+      "label": "Malware distribution"
+    },
+    {
+      "id": "exfil",
+      "label": "Data exfiltration"
+    },
+    {
+      "id": "exploit",
+      "label": "Exploitation attempt"
+    },
+    {
+      "id": "other",
+      "label": "Other"
+    }
+  ],
+  "sources": [
+    {
+      "id": "siem",
+      "label": "SIEM alert"
+    },
+    {
+      "id": "edr",
+      "label": "EDR detection"
+    },
+    {
+      "id": "firewall",
+      "label": "Firewall / IPS logs"
+    },
+    {
+      "id": "intel",
+      "label": "Threat intel feed"
+    },
+    {
+      "id": "isac",
+      "label": "ISAC / partner advisory"
+    },
+    {
+      "id": "report",
+      "label": "User report"
+    },
+    {
+      "id": "other",
+      "label": "Other"
+    }
+  ],
+  "protected": [
+    {"group": "Unspecified & special", "cidr": "0.0.0.0", "label": "0.0.0.0 unspecified address"},
+    {"group": "Unspecified & special", "cidr": "127.0.0.0/8", "label": "Loopback"},
+    {"group": "Unspecified & special", "cidr": "169.254.0.0/16", "label": "Link-local"},
+    {"group": "Unspecified & special", "cidr": "192.0.0.0/24", "label": "IETF protocol assignments"},
+    {"group": "Unspecified & special", "cidr": "192.0.2.0/24", "label": "Documentation (TEST-NET-1)"},
+    {"group": "Unspecified & special", "cidr": "198.18.0.0/15", "label": "Benchmarking"},
+    {"group": "Unspecified & special", "cidr": "224.0.0.0/4", "label": "Multicast"},
+    {"group": "Unspecified & special", "cidr": "240.0.0.0/4", "label": "Reserved / broadcast"},
+    {"group": "Private (RFC 1918)", "cidr": "10.0.0.0/8", "label": "RFC 1918 private"},
+    {"group": "Private (RFC 1918)", "cidr": "172.16.0.0/12", "label": "RFC 1918 private"},
+    {"group": "Private (RFC 1918)", "cidr": "192.168.0.0/16", "label": "RFC 1918 private"},
+    {"group": "Carrier-grade NAT (RFC 6598)", "cidr": "100.64.0.0/10", "label": "RFC 6598 shared address space"},
+    {"group": "Organization (example; replace with your own ranges)", "cidr": "198.51.100.0/24", "label": "Organization network 198.51.100.0/24"},
+    {"group": "Organization (example; replace with your own ranges)", "cidr": "203.0.113.0/24", "label": "Organization network 203.0.113.0/24"},
+    {"group": "Public DNS resolvers", "cidr": "1.1.1.1", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "1.0.0.1", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "1.1.1.2", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "1.0.0.2", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "1.1.1.3", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "1.0.0.3", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "2606:4700:4700::1111", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "2606:4700:4700::1001", "label": "Cloudflare DNS"},
+    {"group": "Public DNS resolvers", "cidr": "8.8.8.8", "label": "Google DNS"},
+    {"group": "Public DNS resolvers", "cidr": "8.8.4.4", "label": "Google DNS"},
+    {"group": "Public DNS resolvers", "cidr": "2001:4860:4860::8888", "label": "Google DNS"},
+    {"group": "Public DNS resolvers", "cidr": "2001:4860:4860::8844", "label": "Google DNS"},
+    {"group": "Public DNS resolvers", "cidr": "9.9.9.9", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "149.112.112.112", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "9.9.9.10", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "149.112.112.10", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "9.9.9.11", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "149.112.112.11", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "2620:fe::fe", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "2620:fe::9", "label": "Quad9 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "208.67.222.222", "label": "OpenDNS"},
+    {"group": "Public DNS resolvers", "cidr": "208.67.220.220", "label": "OpenDNS"},
+    {"group": "Public DNS resolvers", "cidr": "208.67.222.123", "label": "OpenDNS"},
+    {"group": "Public DNS resolvers", "cidr": "208.67.220.123", "label": "OpenDNS"},
+    {"group": "Public DNS resolvers", "cidr": "2620:119:35::35", "label": "OpenDNS"},
+    {"group": "Public DNS resolvers", "cidr": "2620:119:53::53", "label": "OpenDNS"},
+    {"group": "Public DNS resolvers", "cidr": "4.2.2.1", "label": "Level3 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "4.2.2.2", "label": "Level3 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "4.2.2.3", "label": "Level3 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "4.2.2.4", "label": "Level3 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "4.2.2.5", "label": "Level3 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "4.2.2.6", "label": "Level3 DNS"},
+    {"group": "Public DNS resolvers", "cidr": "64.6.64.6", "label": "Verisign DNS"},
+    {"group": "Public DNS resolvers", "cidr": "64.6.65.6", "label": "Verisign DNS"},
+    {"group": "Public DNS resolvers", "cidr": "94.140.14.14", "label": "AdGuard DNS"},
+    {"group": "Public DNS resolvers", "cidr": "94.140.15.15", "label": "AdGuard DNS"},
+    {"group": "Public DNS resolvers", "cidr": "185.228.168.9", "label": "CleanBrowsing DNS"},
+    {"group": "Public DNS resolvers", "cidr": "185.228.169.9", "label": "CleanBrowsing DNS"},
+    {"group": "Public DNS resolvers", "cidr": "76.76.2.0", "label": "Control D DNS"},
+    {"group": "Public DNS resolvers", "cidr": "76.76.10.0", "label": "Control D DNS"},
+    {"group": "Public DNS resolvers", "cidr": "8.26.56.26", "label": "Comodo DNS"},
+    {"group": "Public DNS resolvers", "cidr": "8.20.247.20", "label": "Comodo DNS"},
+    {"group": "Public DNS resolvers", "cidr": "84.200.69.80", "label": "DNS.WATCH"},
+    {"group": "Public DNS resolvers", "cidr": "84.200.70.40", "label": "DNS.WATCH"},
+    {"group": "IPv6 special", "cidr": "::", "label": "IPv6 unspecified"},
+    {"group": "IPv6 special", "cidr": "::1", "label": "IPv6 loopback"},
+    {"group": "IPv6 special", "cidr": "::ffff:0:0/96", "label": "IPv4-mapped IPv6"},
+    {"group": "IPv6 special", "cidr": "64:ff9b::/96", "label": "NAT64"},
+    {"group": "IPv6 special", "cidr": "2001:db8::/32", "label": "IPv6 documentation"},
+    {"group": "IPv6 special", "cidr": "fc00::/7", "label": "IPv6 unique local"},
+    {"group": "IPv6 special", "cidr": "fe80::/10", "label": "IPv6 link-local"},
+    {"group": "IPv6 special", "cidr": "ff00::/8", "label": "IPv6 multicast"}
+  ]
+}

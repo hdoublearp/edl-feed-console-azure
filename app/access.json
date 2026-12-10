@@ -1,0 +1,7 @@
+{
+  "view": { "roles": ["EDL.Operator", "EDL.Admin"] },
+  "temp": { "roles": ["EDL.Operator", "EDL.Admin"] },
+  "perm": { "roles": ["EDL.Operator", "EDL.Admin"] },
+  "isolation": { "roles": ["EDL.Operator", "EDL.Admin"] },
+  "purge": { "roles": ["EDL.Operator", "EDL.Admin"] }
+}

@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.DS_Store
+.dev-store/
+.venv/
+app.zip
+local.settings.json
+.claude/

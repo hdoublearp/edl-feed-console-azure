@@ -115,7 +115,8 @@
       if (net.prefix < min) return fail('too_broad', 'Range too broad; /' + min + ' is the widest allowed');
       for (const p of protectedNets) {
         if (exempt.has(p.key)) continue;
-        if (overlaps(net, p.net)) return fail('protected', 'Protected: ' + p.label);
+        // match names the policy entry that was hit, so the page can point at it.
+        if (overlaps(net, p.net)) return Object.assign(fail('protected', 'Protected: ' + p.label), { match: p.cidr });
       }
       const base = net.v === 6 ? formatV6(net.addr) : formatV4(net.addr);
       return { ok: true, input: raw, value: net.prefix === net.bits ? base : base + '/' + net.prefix };

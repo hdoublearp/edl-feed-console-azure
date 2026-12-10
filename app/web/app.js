@@ -132,13 +132,14 @@
     list.textContent = '';
     const seen = new Set();
     const accepted = [];
+    const hits = new Set();   // never-block entries that an entered indicator ran into
     let rejected = 0, dup = 0;
     const frag = document.createDocumentFragment();
 
     tokens.forEach((t) => {
       const r = validator.validate(t, $('feed').value);
       let kind, shown, msg;
-      if (!r.ok) { kind = 'bad'; shown = t; msg = r.message; rejected++; }
+      if (!r.ok) { kind = 'bad'; shown = t; msg = r.message; rejected++; if (r.match) hits.add(r.match); }
       else if (seen.has(r.value)) { kind = 'dup'; shown = r.value; msg = 'Duplicate, sent once'; dup++; }
       else { seen.add(r.value); accepted.push(r.value); kind = 'ok'; shown = r.value; msg = r.value.includes('/') ? 'Range' : 'Host'; }
       const li = el('li', 'result result--' + kind);
@@ -146,6 +147,8 @@
       frag.appendChild(li);
     });
     list.appendChild(frag);
+    // Light up the never-block entries that caused a rejection.
+    $('policy').querySelectorAll('.chip').forEach((c) => c.classList.toggle('chip--hit', hits.has(c.dataset.cidr)));
 
     state = { accepted, rejected, dup };
     $('nOk').textContent = accepted.length;

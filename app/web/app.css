@@ -282,6 +282,8 @@ code { color: var(--primary); font-size: .92em; }
 .chip { font: 12px var(--mono); padding: 3px 9px; border: 1px solid var(--outline); border-radius: 6px; background: rgba(var(--shade-rgb), .25); color: var(--on); }
 
 .chip--exempt { color: var(--ok); border-color: rgba(var(--ok-rgb), .5); background: rgba(var(--ok-rgb), .08); }
+.chip--hit { color: var(--bad); border-color: var(--bad); background: rgba(var(--bad-rgb), .14); box-shadow: 0 0 0 1px rgba(var(--bad-rgb), .55), 0 0 14px 2px rgba(var(--bad-rgb), .55); animation: chip-hit 1.6s ease-in-out infinite; }
+@keyframes chip-hit { 50% { box-shadow: 0 0 0 1px rgba(var(--bad-rgb), .35), 0 0 6px 0 rgba(var(--bad-rgb), .3); } }
 .plain { margin: 0 0 12px; padding-left: 20px; color: var(--on); font-size: 14px; }
 .plain li { margin: 4px 0; }
 .dialog p { margin: 0 0 12px; font-size: 14px; }

@@ -224,3 +224,7 @@ It serves `http://localhost:8766` with a fixed test user and a local folder (`.d
 - Verified locally: the test suite passes; the console was exercised in a browser against the local test server (add, Isolation with both lists, purge, viewer edit, request log); the Function App entry point loads and answers with the Azure Functions library.
 - Verified without deploying: `infra/main.bicep` compiles, and an `az deployment group what-if` dry run of an earlier revision succeeded.
 - Not yet verified: nothing has been deployed. The sign-in flow with a federated credential, the perimeter rule admitting the Function App, code deployment to Flex Consumption, and the access restrictions are untested until the setup steps are run.
+
+## License
+
+[MIT](LICENSE)

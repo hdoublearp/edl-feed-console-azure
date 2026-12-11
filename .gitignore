@@ -6,3 +6,6 @@ __pycache__/
 app.zip
 local.settings.json
 .claude/
+.deploy.env
+.empty-feed.txt
+.deploy.parameters.json

@@ -73,7 +73,8 @@ These repositories are public and were prepared for sharing. They contain no rea
 | `app/edl/api.py` | `handle(method, path, headers, body)`: sign-in header parsing, authorization, routes, audit. Independent of the hosting framework. |
 | `app/policy.json`, `app/access.json` | Never-block policy; which app roles (or named users) may view, use each feed, and purge. |
 | `app/web/` | The page. |
-| `infra/main.bicep` | Every Azure resource. `infra/app-roles.json` holds the two app roles, `EDL.Operator` and `EDL.Admin`. |
+| `deploy.sh` | Interactive deployment. Asks for every name, then creates the resource group, app registration, all resources, the empty feed blobs, deploys the code and assigns the first admin. |
+| `infra/main.bicep` | The Azure resources. `infra/feed-storage.bicep` is a module it calls only when asked to create the feed storage account and/or its perimeter. `infra/app-roles.json` holds the two app roles, `EDL.Operator` and `EDL.Admin`. |
 | `dev_server.py` | Local test server on `http://localhost:8766` with a fixed test user and `.dev-store/` in place of blob storage. Not used in Azure. |
 | `tests/` | `test_edl.py`, `test_validate.js`, `vectors.json`. |
 
@@ -87,6 +88,24 @@ These repositories are public and were prepared for sharing. They contain no rea
 - **Cross-site protection.** State-changing calls need the `X-EDL-Console: 1` header, a JSON content type, and an `Origin` that matches the host.
 - **Network path to storage.** The Function App is in the storage account's region, where address rules do not apply, so the template adds a perimeter rule that admits callers presenting a managed identity from the subscription. That rule is subscription-wide at the network layer; the role assignment is what actually limits access.
 - **Who can open the console** is limited by Function App access restrictions (`allowedSourceCidrs`), which also apply to code deployment.
+
+### Deployment (`deploy.sh` and the templates)
+
+Two supported shapes, and both must keep working:
+
+- **From nothing:** `deploy.sh` with its defaults. `main.bicep` gets `createFeedStorage=true` and `createPerimeter=true` and calls `feed-storage.bicep`, which creates the storage account (shared keys off, TLS 1.2, 7-day soft delete), the feed and ledger containers, the perimeter, its profile, an `AllowFeedReaders` inbound rule and the association (Enforced by default).
+- **Into an existing setup:** both flags false (the template defaults). `main.bicep` refers to the storage account, containers and perimeter with `existing` and only adds role assignments and the `AllowEdlConsoleIdentity` rule. Never change the defaults of those two flags: someone re-running the plain `az deployment group create` from the manual steps must not have a storage account created under them.
+
+How `deploy.sh` is built, and what to preserve:
+
+- Plain `bash` that runs on macOS's bash 3.2: no associative arrays, no `${var,,}`, no `mapfile`. Only `az` and `zip` are required.
+- Every question goes through `ask` or `ask_yes`, has a default, a validator and an `EDL_...` variable. Answers are saved to `.deploy.env` and become the defaults next time. Add a new question the same way, add its variable to the save list, and document it in the README table.
+- Template parameters are written to `.deploy.parameters.json` and passed as a file, so lists and empty strings arrive intact. If you add a template parameter the script should set, add it there.
+- `--dry-run` must never call `az`. It prints each command through `run`. Keep new steps behind `run` or an explicit dry-run branch.
+- It is idempotent: reuses the app registration by display name, skips an existing federated credential and existing blobs, and does not re-assign a role you hold.
+- The empty `temporary.txt` and `permanent.txt` are uploaded by the script as the signed-in user, because shared keys are off and the console refuses to create those two feeds (rule 7). The script grants that user Storage Blob Data Contributor on the feed container, uploads with retries while the role takes effect, then removes the grant unless the user already had it.
+- **Anonymous read of the feed container is deliberate.** A firewall cannot authenticate to Entra ID and shared keys are off, so there is no SAS; the feed blobs are read by URL and the perimeter is what restricts who can reach them. The ledger container is never public. The script refuses anonymous read without a perimeter unless the user confirms.
+- `.deploy.env`, `.deploy.parameters.json` and `app.zip` are ignored by git. They hold names, not secrets, but they are the owner's real names: never commit them.
 
 ### Edition-specific rules
 
@@ -114,7 +133,8 @@ python3 dev_server.py
 ### What has and has not been verified
 
 - Verified: both test suites; the page against the dev server in a browser; the Function App entry point loads; `infra/main.bicep` compiles.
-- **Nothing has been deployed.** The sign-in flow with the federated credential, the perimeter rule admitting the Function App, code deployment to Flex Consumption, and the access restrictions are untested until someone runs the README's setup steps. Treat the README's "Verification status" section as the source of truth and update it when that changes.
+- `deploy.sh`: syntax-checked, dry-run through every answer path under bash 3.2, and its parameters file checked against the compiled template. `infra/feed-storage.bicep` compiles (the only warnings are about `location` on perimeter child resources, which the API does take).
+- **Nothing has been deployed.** `deploy.sh` has never run against a subscription; the perimeter association, the `Enforced` mode with anonymous blob read, and the blob seeding are the parts most likely to need adjustment on first real use. The sign-in flow with the federated credential, the perimeter rule admitting the Function App, code deployment to Flex Consumption, and the access restrictions are untested until someone runs the README's setup steps. Treat the README's "Verification status" section as the source of truth and update it when that changes.
 
 ## Ideas that were considered and left out
 
@@ -123,4 +143,4 @@ Do not add these unprompted; ask first.
 - Per-user accounts or role management inside the local edition (it has one administrator plus SAML operators by design).
 - Restricting SAML sign-in by group or attribute inside the console (assignment at the identity provider does this).
 - A password on the local feed listener (firewalls can use one, but it was not asked for).
-- Creating Azure storage, perimeters or Log Analytics workspaces from the templates and guides (they assume existing ones).
+- Creating a Log Analytics workspace from the templates (some subscriptions block it; an existing one can be passed in). The Azure edition's `deploy.sh` does create the feed storage account and perimeter; the Pages edition's guide still assumes existing ones.

@@ -1,7 +1,13 @@
-// EDL Feed Console: everything it needs, in the resource group that holds the feed storage account.
+// EDL Feed Console: everything it needs, in one resource group.
+//
+//   ./deploy.sh            asks for the names and runs every step (see README)
 //
 //   az deployment group create -g edl-console-rg -f infra/main.bicep \
 //     -p authClientId=<app registration client id> allowedSourceCidrs='["198.51.100.0/24"]'
+//
+// By default the feed storage account, its containers and its network security perimeter are
+// expected to exist already. Pass createFeedStorage=true and createPerimeter=true to create
+// them here instead (deploy.sh does when you ask it to).
 //
 // Creates a Function App (Flex Consumption, Python) that serves the console and its API, a
 // user-assigned managed identity that is the only thing allowed to write the feeds, a small
@@ -19,14 +25,20 @@ param appName string = 'edl-console'
 @description('Client ID of the Entra app registration users sign in through (see README).')
 param authClientId string
 
-@description('Existing storage account that holds the feeds.')
+@description('Storage account that holds the feeds. Existing, unless createFeedStorage is true.')
 param feedStorageAccount string = 'edlconsolefeeds'
 
-@description('Existing container with the feed blobs the firewall reads.')
+@description('Container with the feed blobs the firewall reads.')
 param feedContainer string = 'ioc'
 
-@description('Existing private container for the ledger and the audit records.')
+@description('Private container for the ledger and the audit records.')
 param ledgerContainer string = 'edl-ledger'
+
+@description('Create the feed storage account and its two containers instead of expecting them to exist.')
+param createFeedStorage bool = false
+
+@description('With createFeedStorage: let the firewall read the feed container without credentials (the perimeter still decides who can reach it).')
+param anonymousFeedRead bool = false
 
 param blobTemp string = 'temporary.txt'
 param blobPerm string = 'permanent.txt'
@@ -41,6 +53,16 @@ param perimeterName string = 'edl-console-nsp'
 
 @description('Perimeter profile the feed storage account is associated with.')
 param perimeterProfile string = 'edl-console-profile'
+
+@description('Create the perimeter and its profile, and put the feed storage account inside it, instead of expecting them to exist.')
+param createPerimeter bool = false
+
+@description('With createPerimeter: public address ranges allowed to reach the feed storage account (the firewall that reads the feeds, and anyone who manages the blobs directly).')
+param feedReaderCidrs array = []
+
+@description('With createPerimeter: Enforced, or Learning to log what the rules would do without blocking.')
+@allowed(['Enforced', 'Learning'])
+param perimeterAccessMode string = 'Enforced'
 
 @description('Resource ID of an existing Log Analytics workspace for the app\'s logs. Leave empty to deploy without Application Insights.')
 param logWorkspaceId string = ''
@@ -61,7 +83,25 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
   location: location
 }
 
-// ---------------------------------------------------------------- feed storage (existing)
+// ---------------------------------------------------------------- feed storage
+
+// Created here only when asked to; otherwise everything below refers to what already exists.
+module feedStorage 'feed-storage.bicep' = if (createFeedStorage || (createPerimeter && !empty(perimeterName))) {
+  name: 'edl-feed-storage'
+  params: {
+    location: location
+    feedStorageAccount: feedStorageAccount
+    feedContainer: feedContainer
+    ledgerContainer: ledgerContainer
+    createFeedStorage: createFeedStorage
+    anonymousFeedRead: anonymousFeedRead
+    createPerimeter: createPerimeter && !empty(perimeterName)
+    perimeterName: perimeterName
+    perimeterProfile: perimeterProfile
+    feedReaderCidrs: feedReaderCidrs
+    perimeterAccessMode: perimeterAccessMode
+  }
+}
 
 resource feedAccount 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
   name: feedStorageAccount
@@ -91,6 +131,9 @@ resource feedsWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleBlobDataContributor)
   }
+  dependsOn: [
+    feedStorage
+  ]
 }
 
 resource ledgerWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -101,6 +144,9 @@ resource ledgerWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleBlobDataContributor)
   }
+  dependsOn: [
+    feedStorage
+  ]
 }
 
 // The Function App is in the storage account's own region, where storage ignores address
@@ -127,6 +173,9 @@ resource perimeterRule 'Microsoft.Network/networkSecurityPerimeters/profiles/acc
       }
     ]
   }
+  dependsOn: [
+    feedStorage
+  ]
 }
 
 // ---------------------------------------------------------------- Function host storage

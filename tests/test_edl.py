@@ -108,7 +108,8 @@ with tempfile.TemporaryDirectory() as d:
     status, out = call("GET", "/api/me")
     me = json.loads(out)
     check("me reports user and permissions", status == 200 and me["user"] == "alice@example.edu"
-          and me["can"] == {"view": True, "purge": True, "temp": True, "perm": False, "isolation": True})
+          and me["can"] == {"view": True, "purge": True, "temp": True, "perm": False, "isolation": True,
+                          "sources": False, "policy": False})
     check("page is served to a signed-in user", call("GET", "/")[0] == 200 and b"EDL" in call("GET", "/")[1])
     check("policy is served", json.loads(call("GET", "/policy.json")[1])["feeds"][0]["id"] == "temp")
     check("unknown path is 404", call("GET", "/access.json")[0] == 404 and call("GET", "/../access.json")[0] == 404)

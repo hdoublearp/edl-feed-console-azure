@@ -36,10 +36,14 @@ These are the invariants. Do not break them without the owner asking for it.
 
 `index.html`, `app.js`, `app.css`, `theme.js`, `validate.js`. No framework, no build step, no dependencies.
 
+- Two views, switched by header buttons and the address hash: **Overview** (`#overview`, the default) and **Blocking** (`#blocking`, the request form and policy panel). Cards in a view animate in (`card-in`); `prefers-reduced-motion` turns that off.
+- Overview: tiles, a feeds table with a sparkline of stored entry counts, a live request list (polls `/api/live?since=` every 2 s only while visible), server facts and recent users. `/api/overview` is polled every 10 s.
 - Request form: feed, duration, category, source, ticket, reason, a textarea of indicators. Pasted text is tokenized and de-fanged (`[.]`, `(.)`, `[dot]`, `[:]`).
 - Live results list under the textarea: accepted, rejected with the reason, duplicates.
 - Never-block policy panel: every protected entry as a chip, grouped. Chips exempt for the selected feed are green (`chip--exempt`). **A chip glows red (`chip--hit`) while an entered indicator is refused because of it**: `validate()` returns `match` (the policy entry's `cidr`) on a `protected` failure and `runValidation()` toggles the class.
 - IOC viewer dialog: one tab per feed, editable table, filter, CSV download, Save sends one `edit` request.
+- Feed aggregator and BGP ASN dialogs: add, refresh, remove; both post to `/api/sources`.
+- Policy editor dialog, opened from the header policy pill (which reads **Edit policy v*N*** on hover for those who may edit) or the policy card: tabbed tables edited in place like the IOC viewer, no JSON or markup shown to the user; Save posts the whole policy with `base_version`.
 - Purge stale: runs expiry now. Light/dark theme follows the system, with a toggle remembered in `localStorage`.
 
 When you change the page, change it in all three repositories unless the change is edition-specific. `validate.js` and `tests/vectors.json` logic must stay identical across editions (the vectors differ only in which placeholder organization ranges they use).
@@ -68,15 +72,18 @@ These repositories are public and were prepared for sharing. They contain no rea
 
 | Path | Contents |
 |---|---|
-| `app/function_app.py` | Azure Functions entry point: one HTTP function for the page and API, one timer (minute 7 of every hour) for expiry. |
+| `app/function_app.py` | Azure Functions entry point: one HTTP function for the page and API, one timer (minute 7 of every hour) for expiry, one timer (every 5 minutes) that calls `api.run_refresh()`. |
 | `app/edl/core.py` | Validation, feed blobs, ledger, expiry. Storage classes: `AzureStore` (managed identity) and `LocalStore` (tests and the dev server). |
-| `app/edl/api.py` | `handle(method, path, headers, body)`: sign-in header parsing, authorization, routes, audit. Independent of the hosting framework. |
-| `app/policy.json`, `app/access.json` | Never-block policy; which app roles (or named users) may view, use each feed, and purge. |
+| `app/edl/sources.py` | Feed aggregator and ASN feeds: fetch, parse, screen against the never-block list, write `<name>.txt` / `as<number>.txt`, `run_due()`. |
+| `app/edl/live.py`, `app/edl/metrics.py` | In-memory request list and seen users; stored feed entry counts and the overview figures. |
+| `app/edl/policy_edit.py` | Checks, saves and versions the policy. |
+| `app/edl/api.py` | `handle(method, path, headers, body, client)`: sign-in header parsing, authorization, routes, audit. Independent of the hosting framework. |
+| `app/policy.json`, `app/access.json` | Never-block policy; which app roles (or named users) may view, use each feed, purge, manage imported and ASN feeds (`sources`) and edit the policy (`policy`). |
 | `app/web/` | The page. |
 | `deploy.sh` | Interactive deployment. Asks for every name, then creates the resource group, app registration, all resources, the empty feed blobs, deploys the code and assigns the first admin. |
 | `infra/main.bicep` | The Azure resources. `infra/feed-storage.bicep` is a module it calls only when asked to create the feed storage account and/or its perimeter. `infra/app-roles.json` holds the two app roles, `EDL.Operator` and `EDL.Admin`. |
-| `dev_server.py` | Local test server on `http://localhost:8766` with a fixed test user and `.dev-store/` in place of blob storage. Not used in Azure. |
-| `tests/` | `test_edl.py`, `test_validate.js`, `vectors.json`. |
+| `dev_server.py` | Local test server on `http://localhost:8766` with a fixed test user (`EDL.Admin`; override with `EDL_DEV_ROLES`), `.dev-store/` in place of blob storage, and a thread that calls `api.run_refresh()` every 20 seconds in place of the timer. Not used in Azure. |
+| `tests/` | `test_edl.py`, `test_sources.py`, `test_console.py`, `test_validate.js`, `vectors.json`. |
 
 ### How it works
 
@@ -87,6 +94,15 @@ These repositories are public and were prepared for sharing. They contain no rea
 - **Audit.** Besides the ledger there is one immutable record per request under `audit/<year>/<month>/<request id>.json` in the ledger container, including refused and failed requests. The **Request log** button shows the latest 50. Object IDs are stored but not shown.
 - **Cross-site protection.** State-changing calls need the `X-EDL-Console: 1` header, a JSON content type, and an `Origin` that matches the host.
 - **Network path to storage.** The Function App is in the storage account's region, where address rules do not apply, so the template adds a perimeter rule that admits callers presenting a managed identity from the subscription. That rule is subscription-wide at the network layer; the role assignment is what actually limits access.
+- **Overview, aggregator, ASN feeds and policy editor** are the same modules as the local edition (`sources.py`, `live.py`, `metrics.py`, `policy_edit.py`), kept as close to it as possible. What differs here:
+  - **Where things are stored.** Imported and ASN feeds are blobs in the *feed* container beside the four built-in feeds. `sources/sources.json`, `metrics/feeds.json`, `policy/policy.json` and `policy/history/<n>.json` are in the *ledger* container. The modules ask `core` for `SOURCE_DIRS`, `POLICY_DIR` and `METRICS_DIR`; `core.__getattr__` answers from the environment at the time of use, so tests can change containers.
+  - **Saved policy.** `Policy.load()` prefers `policy/policy.json` in the ledger container over the packaged `app/policy.json`, and caches it per instance for `POLICY_CACHE_SECONDS` (15). `save_policy` calls `Policy.forget()` on the instance that saved; other instances catch up within 15 seconds. With `EDL_LOCAL_DIR` there is no cache.
+  - **No background thread.** The 5-minute timer calls `api.run_refresh()` (`sources.run_due()` then `metrics.sample()`). Adding or refreshing an import fetches inside the request so the user sees the result; an ASN feed is created empty and built by the timer, because a build downloads about 45 MB of registry files (to `core.cache_dir()`, the instance's temporary disk). `host.json` sets `functionTimeout` to 10 minutes for that.
+  - **ASN rebuild time** is in the process's time zone, which is UTC on Azure. `sources_view` sends `clock` and the page prints it; do not hard-code "UTC" or "local time" in the page.
+  - **Live requests and sessions are per instance and in memory** (`live.py`). They are a sample, lost on restart or scale-in. The caller's address is taken from `X-Forwarded-For` (first entry, port removed), which App Service sets. A "session" is a signed-in user seen in the last 15 minutes; `sessions_view` says so. Keep the page text and README honest about this.
+  - **Feed fetches are not visible.** Firewalls read blobs from storage, not from the app, so `server_view` sends `fetch_stats: false` and the page hides the fetch columns. `feed_base` is the blob URL prefix used for "copy address". `GET /feeds/<file>` exists for viewing a feed while signed in, not for firewalls.
+  - **Who may do what.** `sources` (as shipped: both roles) and `policy` (as shipped: `EDL.Admin` only) are keys in `access.json`, checked in `api.change_sources` and `api.save_policy`. There is no local administrator, SAML or sign-in page here. Both kinds of change write an audit record.
+  - **Fetch restrictions.** `sources.check_destination` refuses loopback and link-local addresses, including after redirects; `EDL_SOURCES_ALLOW_LOCAL=1` lifts that and is set only by `dev_server.py` and the tests.
 - **Who can open the console** is limited by Function App access restrictions (`allowedSourceCidrs`), which also apply to code deployment.
 
 ### Deployment (`deploy.sh` and the templates)
@@ -109,7 +125,9 @@ How `deploy.sh` is built, and what to preserve:
 
 ### Edition-specific rules
 
-- Anything under `app/` is deployed as a zip; `policy.json` and `access.json` changes need a redeploy.
+- Anything under `app/` is deployed as a zip; `access.json` changes need a redeploy. `policy.json` in the package is only the starting policy: once one is saved from the editor, the package's copy supplies nothing but the list of feeds.
+- The editor cannot add or remove feeds; `policy_edit.check` enforces that.
+- The managed identity's Storage Blob Data Contributor role on both containers already covers the new blobs and their deletion; no template change was needed for these features.
 - Keep `api.handle()` free of Azure imports so the dev server and the tests can drive it.
 - The Bicep template does not create a Log Analytics workspace (some subscriptions block that); Application Insights is only wired up when `logWorkspaceId` is passed.
 - Organization ranges in `policy.json` are the documentation ranges `198.51.100.0/24` and `203.0.113.0/24`, labelled as examples.
@@ -121,6 +139,14 @@ python3 tests/test_edl.py
 ```
 
 ```bash
+python3 tests/test_sources.py
+```
+
+```bash
+python3 tests/test_console.py
+```
+
+```bash
 node tests/test_validate.js
 ```
 
@@ -128,12 +154,13 @@ node tests/test_validate.js
 python3 dev_server.py
 ```
 
-`test_edl.py` drives `api.handle()` with forged sign-in headers against a temporary directory and prints one expected traceback before `py: all passed`.
+`test_edl.py` drives `api.handle()` with forged sign-in headers against a temporary directory and prints one expected traceback before `py: all passed`. `test_sources.py` and `test_console.py` serve their own lists and registry files from a local port and fetch nothing from the internet. Where `node` is missing, the JavaScript vectors can be run on macOS with `osascript -l JavaScript`.
 
 ### What has and has not been verified
 
 - Verified: both test suites; the page against the dev server in a browser; the Function App entry point loads; `infra/main.bicep` compiles.
 - `deploy.sh`: syntax-checked, dry-run through every answer path under bash 3.2, and its parameters file checked against the compiled template. `infra/feed-storage.bicep` compiles (the only warnings are about `location` on perimeter child resources, which the API does take).
+- Overview, aggregator, ASN feeds, policy editor: the three Python suites pass; checked in a browser against the dev server (import of a list, an ASN feed built from the real registry files, overview and live list, view switching, saving policy version 2 and seeing it enforced by page and server). Not exercised in Azure: the 5-minute timer, `AzureStore.delete` and `.modified`, `X-Forwarded-For` as App Service sends it, outbound fetches from the app, and behaviour across several instances.
 - **Nothing has been deployed.** `deploy.sh` has never run against a subscription; the perimeter association, the `Enforced` mode with anonymous blob read, and the blob seeding are the parts most likely to need adjustment on first real use. The sign-in flow with the federated credential, the perimeter rule admitting the Function App, code deployment to Flex Consumption, and the access restrictions are untested until someone runs the README's setup steps. Treat the README's "Verification status" section as the source of truth and update it when that changes.
 
 ## Ideas that were considered and left out

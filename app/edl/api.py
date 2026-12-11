@@ -8,15 +8,23 @@ Who is calling is decided by App Service Authentication in front of the Function
 App: it signs the user in with Microsoft Entra ID and passes the result in the
 X-MS-CLIENT-PRINCIPAL header. This module never sees a password or a token. What
 the caller may do is decided here from the app roles in that header and access.json.
+
+Besides block requests this serves the overview (feed statistics and a live view of
+the requests this instance has answered), the feed aggregator and ASN feeds
+(edl/sources.py) and the policy editor (edl/policy_edit.py).
 """
 import base64
 import datetime as dt
 import json
 import logging
 import os
+import platform
 import secrets
+import sys
+import time
+import urllib.parse
 
-from . import core
+from . import core, live, metrics, policy_edit, sources
 
 log = logging.getLogger("edl")
 
@@ -45,6 +53,7 @@ NAME_CLAIMS = ("preferred_username", "upn", "email",
                "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress")
 AUDIT_PREFIX = "audit/"
 LOG_LIMIT = 50
+MAX_POLICY_BODY = 400_000
 
 
 class Principal:
@@ -106,7 +115,8 @@ def allowed(principal, key):
 
 
 def permissions(principal, policy):
-    keys = ["view", "purge"] + [f["id"] for f in policy.data["feeds"]]
+    # "sources": imported and ASN feeds. "policy": the policy editor.
+    keys = ["view", "purge", "sources", "policy"] + [f["id"] for f in policy.data["feeds"]]
     return {k: allowed(principal, k) for k in keys}
 
 
@@ -226,37 +236,286 @@ def same_origin(headers):
     return True
 
 
-def handle(method, path, headers, body=b""):
+# --------------------------------------------------------------------------- feeds kept up to date (aggregator, ASN)
+
+SOURCE_ACTIONS = {
+    "import-add": lambda store, policy, data, user: sources.add_import(store, set(policy_feed_files(policy)), data, user),
+    "import-remove": lambda store, policy, data, user: sources.remove_import(store, data),
+    "import-refresh": lambda store, policy, data, user: sources.refresh_import_now(store, data),
+    "asn-add": lambda store, policy, data, user: sources.add_asn(store, data, user),
+    "asn-remove": lambda store, policy, data, user: sources.remove_asn(store, data),
+    "asn-refresh": lambda store, policy, data, user: sources.refresh_asns_now(store, data),
+    "asn-time": lambda store, policy, data, user: sources.set_asn_time(store, data),
+}
+
+
+def policy_feed_files(policy):
+    out = {}
+    for feed in policy.data["feeds"]:
+        for t in [t["id"] for t in feed.get("targets", [])] or [None]:
+            try:
+                container, name = core.feed_location(feed["id"], t)
+            except KeyError:      # no blob name configured for this feed
+                continue
+            out[name] = (container, name)
+    return out
+
+
+def feed_files(policy):
+    """{blob name: (container, blob name)} of every feed, for viewing from the console."""
+    out = sources.files(core.get_store())   # imported and ASN feeds; the console's own feeds win a name clash
+    out.update(policy_feed_files(policy))
+    return out
+
+
+def change_sources(store, policy, principal, data):
+    """Add, remove or refresh an imported feed or an ASN feed. Every change is audited.
+    An imported feed is fetched once here, so the caller sees the result; everything
+    else happens on the five-minute timer."""
+    now = dt.datetime.now(dt.timezone.utc)
+    rid = new_request_id(now)
+    action = data.get("action") if isinstance(data.get("action"), str) else "?"
+    fn = SOURCE_ACTIONS.get(action)
+    if not fn:
+        raise HttpError(422, "rejected", "Unknown action.")
+    shown = {k: v for k, v in data.items() if k in ("action", "name", "url", "interval", "asn", "label", "screen", "time")}
+    if not allowed(principal, "sources"):
+        message = f"{principal.user} is not authorized to change imported or ASN feeds. Nothing was changed."
+        audit(store, rid, now, principal, action, None, "denied", message, request=shown)
+        raise HttpError(403, "denied", message)
+    try:
+        summary = fn(store, policy, data, principal.user)
+    except sources.SourceError as e:
+        audit(store, rid, now, principal, action, None, "rejected", str(e), request=shown)
+        raise HttpError(422, "rejected", str(e))
+    except Exception as e:
+        log.exception("Request %s failed", rid)
+        audit(store, rid, now, principal, action, None, "failed", storage_hint(e), request=shown)
+        raise HttpError(502, "failed", "The change may not have been saved: " + storage_hint(e))
+    if not action.endswith("-refresh"):
+        audit(store, rid, now, principal, action, None, "applied", summary=summary, request=shown)
+    if action in ("import-add", "import-refresh"):
+        try:
+            sources.refresh_import(store, policy, summary["file"][:-len(".txt")])
+        except Exception:      # recorded on the source by refresh_import; the timer tries again
+            log.exception("First fetch of %s failed", summary["file"])
+    _cache.pop("overview", None)
+    return {"ok": True, "id": rid, "summary": summary, **sources_view(store)}
+
+
+def sources_view(store):
+    account = os.environ.get("EDL_STORAGE_ACCOUNT")
+    base = f"https://{account}.blob.core.windows.net/{os.environ.get('EDL_CONTAINER', '')}/" if account else ""
+    return {**sources.listing(store), "feeds": None, "feed_base": base,
+            # Function Apps run on UTC unless a time zone was configured for the app.
+            "clock": "UTC" if not time.localtime().tm_gmtoff else "by the app's clock (" + time.strftime("%Z") + ")",
+            "asn_wait": "ASN feeds are built by a timer that runs every 5 minutes."}
+
+
+def run_refresh():
+    """Five-minute timer: fetch imported feeds that are due, rebuild ASN feeds when
+    their daily time has come, and store the feed metrics every 15 minutes."""
+    sources.run_due()
+    metrics.sample(core.get_store(), core.Policy.load())
+
+
+# --------------------------------------------------------------------------- overview
+
+_cache = {}
+
+
+def cached(key, seconds, fn):
+    """Several open overview pages should not each make the app recount everything."""
+    hit = _cache.get(key)
+    now = time.time()
+    if hit and now - hit[0] < seconds:
+        return hit[1]
+    value = fn()
+    _cache[key] = (now, value)
+    return value
+
+
+def peak_memory():
+    try:
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return peak if sys.platform == "darwin" else peak * 1024      # macOS reports bytes, Linux kilobytes
+    except Exception:
+        return None
+
+
+def client_address(headers):
+    """The caller's address as the platform's front end reports it ("ip:port", or a
+    list whose first item is the caller)."""
+    raw = (headers.get("x-forwarded-for") or headers.get("x-client-ip") or headers.get("x-azure-clientip") or "").split(",")[0].strip()
+    if raw.startswith("["):                      # [v6]:port
+        return raw[1:].split("]", 1)[0]
+    if raw.count(":") == 1:                      # v4:port
+        return raw.split(":", 1)[0]
+    return raw
+
+
+def sessions_view(snap):
+    """Who has used the console on this instance in the last 15 minutes. Sign-in is held
+    by the platform, not by this app, so this is the nearest thing to a session count."""
+    people = [{"user": u["user"], "method": "entra", "last_seen": u["last_seen"]} for u in snap["users"]]
+    return {"count": len(people), "what": "active in the last 15 minutes", "list": people}
+
+
+def live_view(since):
+    snap = live.snapshot(since)
+    return {**snap, "sessions": sessions_view(snap)}
+
+
+def server_view(policy):
+    env = os.environ.get
+    rows = [("Edition", "Azure Function App"), ("Function app", env("WEBSITE_SITE_NAME")),
+            ("Instance", (env("WEBSITE_INSTANCE_ID") or env("CONTAINER_NAME") or "")[:12]), ("Region", env("REGION_NAME")),
+            ("Storage account", env("EDL_STORAGE_ACCOUNT")), ("Feed container", env("EDL_CONTAINER")),
+            ("Ledger container", core.ledger_location()[0]),
+            ("Expiry check", "every hour"), ("Feed refresh", "every 5 minutes")]
+    host = env("WEBSITE_HOSTNAME")
+    return {"edition": "azure", "rows": [r for r in rows if r[1]],
+            "started": live.started, "uptime": int(time.time() - live.started),
+            "python": platform.python_version(), "platform": platform.system(),
+            "policy_version": policy.data.get("version"), "policy_updated_at": policy.data.get("updated_at"),
+            "policy_updated_by": policy.data.get("updated_by"),
+            "auth": "Microsoft Entra ID", "saml": False, "console": f"https://{host}" if host else "", "feeds": "",
+            "peak_memory": peak_memory(),
+            # Feed blobs are served by the storage account, not by this app, so fetches by firewalls are not seen here.
+            "fetch_stats": False, "feed_link": "/feeds/",
+            "live_note": "Requests to the console that reached this instance of the Function App, newest first, with "
+                         "the address they came from. Each instance keeps its own last 250 in memory and loses them "
+                         "when it is recycled or scaled away, so this is a recent sample, not a log. Firewalls fetch "
+                         "the feeds from the storage account directly; those requests do not pass through the app "
+                         "and are not shown."}
+
+
+def overview(store, policy):
+    stats = cached("overview", 5, lambda: metrics.overview(store, policy))
+    return {**stats, "server": server_view(policy), "live": live_view(0)}
+
+
+# --------------------------------------------------------------------------- policy editor
+
+def policy_view(store, policy, principal, params):
+    wanted = (params.get("version") or [None])[0]
+    if wanted is not None:
+        old = policy_edit.version(store, int(wanted)) if wanted.isdigit() else None
+        if old is None:
+            raise HttpError(404, "not_found", "That version is not kept.")
+        return {"policy": old}
+    return {"policy": policy.data, "can_edit": allowed(principal, "policy"), "history": policy_edit.history(store)}
+
+
+def save_policy(store, policy, principal, data):
+    now = dt.datetime.now(dt.timezone.utc)
+    rid = new_request_id(now)
+    if not allowed(principal, "policy"):
+        message = f"{principal.user} is not authorized to change the policy. It takes the EDL.Admin role."
+        audit(store, rid, now, principal, "policy-save", None, "denied", message)
+        raise HttpError(403, "denied", message)
+    try:
+        new = policy_edit.save(store, data.get("policy"), data.get("base_version"), principal.user)
+    except policy_edit.PolicyError as e:
+        audit(store, rid, now, principal, "policy-save", None, "rejected", str(e))
+        raise HttpError(422, "rejected", str(e))
+    except Exception as e:
+        log.exception("Request %s failed", rid)
+        audit(store, rid, now, principal, "policy-save", None, "failed", storage_hint(e))
+        raise HttpError(502, "failed", "The policy may not have been saved: " + storage_hint(e))
+    finally:
+        core.Policy.forget()
+    summary = policy_edit.summary(policy.data, new)
+    audit(store, rid, now, principal, "policy-save", None, "applied", summary=summary)
+    _cache.pop("overview", None)
+    return {"ok": True, "id": rid, "policy": new, "can_edit": True, "history": policy_edit.history(store)}
+
+
+def json_body(body, limit=core.MAX_BODY):
+    if len(body) > limit:
+        raise HttpError(413, "rejected", "Request body is too large.")
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except ValueError:
+        raise HttpError(400, "rejected", "The request is not valid JSON.")
+    if not isinstance(data, dict):
+        raise HttpError(422, "rejected", "The request must be a JSON object.")
+    return data
+
+
+def handle(method, path, headers, body=b"", client=None):
+    """Answer one request, and note it for the overview's live view. path may carry a
+    query string. client is the caller's address when the host knows it better than
+    the request headers do (the local test server)."""
+    began = time.time()
+    path, _, query = path.partition("?")
     headers = {k.lower(): v for k, v in headers.items()}
-    path = "/" + path.lstrip("/")
+    seen = {}
+    status, out_headers, out = _handle(method, "/" + path.lstrip("/"), headers, body, urllib.parse.parse_qs(query), seen)
+    live.record("console", client or client_address(headers), method, "/" + path.lstrip("/"), status,
+                (time.time() - began) * 1000, seen.get("user", ""))
+    return status, out_headers, out
+
+
+def _handle(method, path, headers, body, params, seen):
     try:
         principal = principal_from(headers)
+        seen["user"] = principal.user
         policy = core.Policy.load()
         if method == "GET" and path in STATIC:
             name, ctype = STATIC[path]
             return respond(200, (WEB_ROOT / name).read_bytes(), ctype)
         if method == "GET" and path == "/policy.json":
-            return respond(200, core.POLICY_PATH.read_bytes())
+            return respond(200, policy.data)
         if method == "GET" and path == "/api/me":
             return respond(200, {"user": principal.user, "name": principal.display,
                                  "roles": sorted(principal.roles), "can": permissions(principal, policy)})
+        if method == "GET" and path.startswith("/feeds/"):
+            if not allowed(principal, "view"):
+                raise HttpError(403, "denied", f"{principal.user} is not authorized to view the feeds.")
+            location = feed_files(policy).get(path[len("/feeds/"):])
+            if not location:
+                raise HttpError(404, "not_found", "Not found.")
+            try:
+                text, _ = core.get_store().read(*location)
+            except Exception as e:
+                raise HttpError(502, "failed", "Could not read storage: " + storage_hint(e))
+            return respond(200, (text or "").encode("utf-8"), "text/plain; charset=utf-8")
         if not path.startswith("/api/"):
             raise HttpError(404, "not_found", "Not found.")
-        if method == "GET" and path in ("/api/state", "/api/log", "/api/health"):
+        if method == "GET" and path in ("/api/state", "/api/log", "/api/health", "/api/overview", "/api/live",
+                                        "/api/sources", "/api/policy"):
             if not allowed(principal, "view"):
                 raise HttpError(403, "denied", f"{principal.user} is not authorized to view the feeds.")
             store = core.get_store()
             if path == "/api/health":
                 return respond(200, health(store))
+            if path == "/api/live":
+                since = (params.get("since") or ["0"])[0]
+                return respond(200, live_view(int(since) if since.isdigit() else 0))
             try:
-                return respond(200, core.build_state(store, policy) if path == "/api/state"
-                               else {"records": recent_audit(store)})
+                if path == "/api/state":
+                    return respond(200, core.build_state(store, policy))
+                if path == "/api/overview":
+                    return respond(200, overview(store, policy))
+                if path == "/api/sources":
+                    return respond(200, sources_view(store))
+                if path == "/api/policy":
+                    return respond(200, policy_view(store, policy, principal, params))
+                return respond(200, {"records": recent_audit(store)})
+            except HttpError:
+                raise
             except Exception as e:
                 log.exception("Read failed")
                 raise HttpError(502, "failed", "Could not read storage: " + storage_hint(e))
-        if method == "POST" and path == "/api/requests":
+        if method == "POST" and path in ("/api/requests", "/api/sources", "/api/policy"):
             if not same_origin(headers):
                 raise HttpError(403, "denied", "Requests must be sent by the console page.")
+            if path == "/api/sources":
+                return respond(200, change_sources(core.get_store(), policy, principal, json_body(body)))
+            if path == "/api/policy":
+                return respond(200, save_policy(core.get_store(), policy, principal, json_body(body, MAX_POLICY_BODY)))
             if len(body) > core.MAX_BODY:
                 raise HttpError(413, "rejected", "Request body is too large.")
             try:

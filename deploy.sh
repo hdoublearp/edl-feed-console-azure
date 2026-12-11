@@ -384,4 +384,7 @@ for blob in temporary.txt permanent.txt isolationinbound.txt isolationoutbound.t
   note "  https://$STORAGE.blob.core.windows.net/$EDL_FEED_CONTAINER/$blob"
 done
 note "The two Isolation blobs appear with the first request that uses them."
+note "Feeds imported with Feed aggregator, and ASN feeds (as<number>.txt), appear in the same container."
+note "Start on the Overview page. With EDL.Admin, point at 'Policy v1 active' in the header to edit the policy."
+note "Imported and ASN feeds are refreshed by a timer every 5 minutes; the app needs outbound internet access for that."
 note "To remove everything: az group delete --name $RG   and   az ad app delete --id $AUTH_CLIENT_ID"

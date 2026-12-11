@@ -10,13 +10,24 @@ import datetime as dt
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
+import tempfile
+import time
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = APP_ROOT / "policy.json"
 ACCESS_PATH = APP_ROOT / "access.json"
+log = logging.getLogger("edl")
+# Where the console keeps what it adds to storage beyond the feeds and the ledger. All of
+# it is in the ledger container, except imported and ASN feed blobs, which go in the feed
+# container under flat names so the firewall fetches them like any other feed.
+POLICY_FILE, POLICY_HISTORY = "policy/policy.json", "policy/history/"   # edl/policy_edit.py
+SOURCE_CONFIG = "sources/sources.json"                                  # edl/sources.py
+METRICS_FILE = "metrics/feeds.json"                                     # edl/metrics.py
+POLICY_CACHE_SECONDS = 15
 MAX_BODY = 60_000
 MAX_EDIT_OPS = 300
 V4_RE = re.compile(r"(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}")
@@ -34,9 +45,35 @@ class Policy:
         self.exempt = {f["id"]: {ipaddress.ip_network(c) for c in f.get("exempt", [])} for f in data["feeds"]}
         self.ttls = {t["hours"]: t["label"] for t in data["ttl_hours"]}
 
+    _cached = (0.0, None)
+
     @classmethod
-    def load(cls):
-        return cls(json.loads(POLICY_PATH.read_text()))
+    def load(cls, fresh=False):
+        """The policy saved from the console's policy editor if there is one, else the
+        packaged policy.json. In Azure the saved policy is a blob, so it is re-read at
+        most every 15 seconds per instance; saving always reads it fresh."""
+        cache = not os.environ.get("EDL_LOCAL_DIR")
+        at, policy = cls._cached
+        if cache and not fresh and policy is not None and time.time() - at < POLICY_CACHE_SECONDS:
+            return policy
+        policy = None
+        try:
+            # No storage configured (a bare import, the validator tests): only the packaged policy exists.
+            configured = os.environ.get("EDL_LOCAL_DIR") or os.environ.get("EDL_STORAGE_ACCOUNT")
+            text = get_store().read(ledger_location()[0], POLICY_FILE)[0] if configured else None
+            if text:
+                policy = cls(json.loads(text))
+        except Exception:
+            log.exception("The saved policy could not be read; using the packaged policy.json.")
+        if policy is None:
+            policy = cls(json.loads(POLICY_PATH.read_text()))
+        if cache:
+            cls._cached = (time.time(), policy)
+        return policy
+
+    @classmethod
+    def forget(cls):
+        cls._cached = (0.0, None)
 
     def validate(self, raw, feed_id=None):
         """Return (True, canonical_value) or (False, code, message)."""
@@ -138,7 +175,7 @@ class AzureStore:
             return None, None
         return dl.readall().decode("utf-8"), dl.properties.etag
 
-    def write(self, container, name, text, etag, content_type):
+    def write(self, container, name, text, etag, content_type="text/plain; charset=utf-8"):
         from azure.core import MatchConditions
         from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
         from azure.storage.blob import ContentSettings
@@ -155,6 +192,22 @@ class AzureStore:
     def list(self, container, prefix):
         return sorted(b.name for b in self.svc.get_container_client(container).list_blobs(name_starts_with=prefix))
 
+    def delete(self, container, name):
+        from azure.core.exceptions import ResourceNotFoundError
+        try:
+            self.svc.get_blob_client(container, name).delete_blob(delete_snapshots="include")
+        except ResourceNotFoundError:
+            pass
+
+    def modified(self, container, name):
+        """When the blob last changed (ISO, UTC), or None if it does not exist."""
+        from azure.core.exceptions import ResourceNotFoundError
+        try:
+            when = self.svc.get_blob_client(container, name).get_blob_properties().last_modified
+        except ResourceNotFoundError:
+            return None
+        return when.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat()
+
 
 class LocalStore:
     """Directory-backed store for tests (EDL_LOCAL_DIR)."""
@@ -169,7 +222,7 @@ class LocalStore:
         data = p.read_text()
         return data, hashlib.sha1(data.encode()).hexdigest()
 
-    def write(self, container, name, text, etag, content_type):
+    def write(self, container, name, text, etag, content_type="text/plain; charset=utf-8"):
         if self.read(container, name)[1] != etag:
             raise Conflict()
         p = self.root / container / name
@@ -181,6 +234,18 @@ class LocalStore:
             return []
         return sorted(str(f.relative_to(base)) for f in base.rglob("*") if f.is_file()
                       and str(f.relative_to(base)).startswith(prefix))
+
+
+    def delete(self, container, name):
+        p = self.root / container / name
+        if p.is_file():
+            p.unlink()
+
+    def modified(self, container, name):
+        p = self.root / container / name
+        if not p.is_file():
+            return None
+        return dt.datetime.fromtimestamp(p.stat().st_mtime, dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
 _store = None
@@ -215,6 +280,28 @@ def update_blob(store, container, name, fn, content_type, must_exist):
         except Conflict:
             continue
     raise RuntimeError(f"Could not update {container}/{name}: too many concurrent writers.")
+
+
+update_file = update_blob     # the name the modules shared with the local edition use
+
+
+def cache_dir():
+    """Scratch space on the instance's own disk for downloads that can be fetched again
+    (the registry files ASN feeds are built from). Not shared between instances."""
+    p = Path(os.environ.get("EDL_CACHE_DIR") or Path(tempfile.gettempdir()) / "edl-cache")
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def __getattr__(name):
+    """Container names come from app settings, so the locations the shared modules ask
+    for are worked out when they are used, not when this module is imported."""
+    if name in ("POLICY_DIR", "METRICS_DIR"):
+        return ledger_location()[0]
+    if name == "SOURCE_DIRS":
+        feeds = os.environ["EDL_CONTAINER"]
+        return {"import": feeds, "asn": feeds, "config": ledger_location()[0]}
+    raise AttributeError(name)
 
 
 def feed_location(feed_id, target=None):

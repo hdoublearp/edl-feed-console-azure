@@ -43,6 +43,9 @@
 
   /* ---------- Material dropdown built over a native <select> ---------- */
   function enhanceSelect(select, options) {
+    // Called again when the policy changes: drop the earlier dropdown first.
+    if (select.nextElementSibling && select.nextElementSibling.classList.contains('select')) select.nextElementSibling.remove();
+    select.textContent = '';
     select.hidden = true;
     const wrap = el('div', 'select');
     const btn = el('button', 'select__btn');
@@ -362,6 +365,12 @@
     $('who').hidden = false;
     $('viewerBtn').disabled = !me.can.view;
     $('logBtn').disabled = !me.can.view;
+    $('aggBtn').disabled = !me.can.view;
+    // Whoever may change the policy gets the editor: on hovering the version pill, and from the policy card.
+    $('policyStatus').disabled = !me.can.policy;
+    $('policyStatus').classList.toggle('status--edit', !!me.can.policy);
+    $('polEditBtn').hidden = !me.can.policy;
+    $('asnBtn').disabled = !me.can.view;
     $('purgeBtn').disabled = !me.can.purge;
     if (!Object.values(me.can).some(Boolean)) snack('You are signed in but have no role on this console. Ask an owner to assign one.');
   }
@@ -446,6 +455,8 @@
         if (s.action === 'add') detail = (s.entries || []).length + ' entr' + ((s.entries || []).length === 1 ? 'y' : 'ies') +
           (s.listed_in ? ' · ' + s.listed_in.join(', ') : '') + (s.expires_at ? ' · until ' + fmtWhen(s.expires_at) : ' · permanent');
         else if (s.action === 'edit') detail = s.removed.length + ' removed · ' + s.added.length + ' added · ' + s.reasons_changed + ' reasons changed';
+        else if (s.action === 'policy-save') detail = 'version ' + s.from_version + ' → ' + s.version + ' · ' + s.protected_added.length + ' ranges added · ' + s.protected_removed.length + ' removed' + (s.settings_changed.length ? ' · ' + s.settings_changed.join(', ') : '');
+        else if (/^(import|asn)-/.test(s.action || '')) detail = [s.file, s.url, s.interval ? 'every ' + fmtEvery(s.interval) : '', s.time].filter(Boolean).join(' · ');
         else detail = Object.values(s.removed || {}).reduce((n, v) => n + v.length, 0) + ' expired entries removed';
       }
       const tr = document.createElement('tr');
@@ -657,28 +668,647 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  /* ---------- Feed aggregator and BGP ASN ---------- */
+  // Both dialogs show the same thing: feeds the server keeps up to date by itself.
+  // The page only edits the list; the server fetches on its own timer.
+  const src = { data: null, poll: null };
+  const fmtEvery = (m) => (m % 1440 === 0 ? m / 1440 + (m === 1440 ? ' day' : ' days') : m % 60 === 0 ? m / 60 + (m === 60 ? ' hour' : ' hours') : m + ' min');
+  const SKIP_WORDS = { protected: 'on the never-block policy', ipv6_disabled: 'IPv6 (not enabled)', syntax: 'not an IP or CIDR', too_many: 'over the size limit' };
+
+  function feedUrl(file) {
+    const f = src.data && src.data.feeds;
+    if (src.data && src.data.feed_base) return src.data.feed_base + file;      // the blob's own address in the storage account
+    return f ? f.scheme + '://' + location.hostname + ':' + f.port + '/' + file : location.origin + '/feeds/' + file;
+  }
+
+  function leftOutCell(skipped) {
+    const keys = Object.keys(skipped || {});
+    const td = el('td', 'n', String(keys.reduce((n, k) => n + skipped[k], 0)));
+    if (keys.length) td.title = keys.map((k) => skipped[k] + ' ' + (SKIP_WORDS[k] || k)).join('\n');
+    return td;
+  }
+
+  function statusCell(item) {
+    const td = el('td');
+    const pill = item.busy ? el('span', 'pill pill--busy', 'Updating') : item.error ? el('span', 'pill pill--bad', 'Problem') : el('span', 'pill pill--ok', 'Up to date');
+    if (item.error) pill.title = item.error;
+    td.appendChild(pill);
+    return td;
+  }
+
+  function fileCell(file) {
+    const td = el('td', 'file');
+    const a = el('a', null, file);
+    a.href = '/feeds/' + encodeURIComponent(file);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.title = 'Open the list';
+    td.appendChild(a);
+    return td;
+  }
+
+  function rowButton(text, title, cls, fn) {
+    const b = el('button', 'rowbtn' + (cls ? ' ' + cls : ''), text);
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  async function copyUrl(file) {
+    const url = feedUrl(file);
+    try { await navigator.clipboard.writeText(url); snack('Copied ' + url); } catch (e) { snack(url); }
+  }
+
+  function renderSources() {
+    const d = src.data;
+    if (!d) return;
+    const can = !!me.can.sources;
+    const agg = $('aggBody');
+    agg.textContent = '';
+    d.imports.forEach((i) => {
+      const tr = document.createElement('tr');
+      const url = el('td', 'url', i.url);
+      url.title = i.url + (i.label ? '\n' + i.label : '');
+      const acts = el('td', 'acts');
+      acts.append(rowButton('⧉', 'Copy the address the firewall fetches', '', () => copyUrl(i.file)),
+        rowButton('↻', 'Fetch now', '', () => changeSources({ action: 'import-refresh', name: i.name }, 'aggError')),
+        rowButton('✕', 'Stop importing and delete the file', 'rowbtn--del', () => {
+          if (confirm('Stop importing ' + i.file + '? The file is deleted and the firewall will get "not found" for it.')) changeSources({ action: 'import-remove', name: i.name }, 'aggError');
+        }));
+      tr.append(fileCell(i.file), url, el('td', null, fmtEvery(i.interval)), el('td', 'n', String(i.count)), leftOutCell(i.skipped),
+        el('td', null, i.last_ok ? fmtDate(i.last_ok) : 'never'), statusCell(i), acts);
+      agg.appendChild(tr);
+      if (i.error) {
+        const why = document.createElement('tr');
+        const td = el('td', 'why', i.error);
+        td.colSpan = 8;
+        why.appendChild(td);
+        agg.appendChild(why);
+      }
+    });
+    $('aggEmpty').hidden = d.imports.length > 0;
+    $('aggMeta').textContent = d.imports.length + (d.imports.length === 1 ? ' feed' : ' feeds');
+    $('aggNote').textContent = 'The firewall fetches these at ' + feedUrl('<name>.txt') + '. If a fetch fails, the last good copy stays in place. Times are UTC.';
+    $('aggAdd').disabled = !can;
+
+    const asn = $('asnBody');
+    asn.textContent = '';
+    d.asns.forEach((a) => {
+      const tr = document.createElement('tr');
+      const note = el('td', 'note', a.label || '');
+      note.title = a.label || '';
+      const acts = el('td', 'acts');
+      acts.append(rowButton('⧉', 'Copy the address the firewall fetches', '', () => copyUrl(a.file)),
+        rowButton('✕', 'Stop following and delete the file', 'rowbtn--del', () => {
+          if (confirm('Stop following AS' + a.asn + '? ' + a.file + ' is deleted and the firewall will get "not found" for it.')) changeSources({ action: 'asn-remove', asn: a.asn }, 'asnError');
+        }));
+      tr.append(fileCell(a.file), el('td', 'n', 'AS' + a.asn), note, el('td', null, (a.registry || '').toUpperCase()), el('td', 'n', String(a.count)),
+        leftOutCell(a.skipped), el('td', null, a.last_ok ? fmtDate(a.last_ok) : 'never'), statusCell(a), acts);
+      asn.appendChild(tr);
+      if (a.error) {
+        const why = document.createElement('tr');
+        const td = el('td', 'why', a.error);
+        td.colSpan = 9;
+        why.appendChild(td);
+        asn.appendChild(why);
+      }
+    });
+    $('asnEmpty').hidden = d.asns.length > 0;
+    $('asnMeta').textContent = d.asns.length + (d.asns.length === 1 ? ' AS number' : ' AS numbers');
+    if (document.activeElement !== $('asnTime')) $('asnTime').value = d.asn_time;
+    $('asnNote').textContent = 'Rebuilt every day at ' + d.asn_time + ' ' + (d.clock || "by this machine's clock") +
+      (d.asn_last_run ? '; last run ' + fmtWhen(d.asn_last_run) : '') + '; next run ' + fmtWhen(d.asn_next_run) +
+      '. The firewall fetches these at ' + feedUrl('as<number>.txt') + '.';
+    $('asnRebuild').disabled = !d.asns.length || !can;
+    $('asnAdd').disabled = !can;
+    $('asnTimeSave').disabled = !can;
+  }
+
+  async function loadSources() {
+    const res = await api('/api/sources');
+    if (!res.ok) { snack(res.data.message || 'Could not load the feed list.'); return; }
+    src.data = res.data;
+    renderSources();
+  }
+
+  async function changeSources(payload, errorId) {
+    $(errorId).hidden = true;
+    const res = await api('/api/sources', payload);
+    if (!res.ok) { $(errorId).textContent = res.data.message || 'Could not save.'; $(errorId).hidden = false; return false; }
+    src.data = res.data;
+    renderSources();
+    return true;
+  }
+
+  function openSources(dialogId) {
+    $('aggError').hidden = true;
+    $('asnError').hidden = true;
+    $(dialogId).showModal();
+    loadSources();
+    clearInterval(src.poll);
+    src.poll = setInterval(loadSources, 4000);   // fetching happens on the server; keep the status current
+  }
+
+  function closeSources() {
+    clearInterval(src.poll);
+    src.poll = null;
+  }
+
+  async function addImport() {
+    const ok = await changeSources({ action: 'import-add', name: $('aggName').value.trim().toLowerCase(), url: $('aggUrl').value.trim(),
+      interval: Number($('aggInterval').value), screen: $('aggScreen').checked }, 'aggError');
+    if (ok) { $('aggName').value = ''; $('aggUrl').value = ''; snack('Imported. It is fetched again at the interval you chose.'); }
+  }
+
+  async function addAsn() {
+    const ok = await changeSources({ action: 'asn-add', asn: $('asnNumber').value.trim(), label: $('asnLabel').value.trim(),
+      screen: $('asnScreen').checked }, 'asnError');
+    if (ok) { $('asnNumber').value = ''; $('asnLabel').value = ''; snack('Following. ' + ((src.data && src.data.asn_wait) || 'The feed is built in the background.') + ' Until then the feed is empty.'); }
+  }
+
+  /* ---------- Views: Overview and Blocking ---------- */
+  const VIEWS = { overview: 'viewOverview', blocking: 'viewBlocking' };
+  let view = null;
+
+  function showView(name) {
+    if (!VIEWS[name]) name = 'overview';
+    if (name === view) return;
+    view = name;
+    // Un-hiding a view restarts the cards' entrance animation (see app.css).
+    Object.keys(VIEWS).forEach((k) => { $(VIEWS[k]).hidden = k !== name; });
+    document.querySelectorAll('.btn--nav').forEach((b) => {
+      if (b.dataset.view === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
+    window.scrollTo(0, 0);
+    if (name === 'overview') startOverview(); else stopOverview();
+  }
+
+  /* ---------- Overview ---------- */
+  // Feed figures are refreshed every 10 seconds, the request list every 2, and only
+  // while this view is on screen and the tab is visible.
+  const ov = { timer: null, liveTimer: null, seq: 0, paused: false, data: null };
+  const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
+
+  function fmtSpan(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    if (s < 60) return s + 's';
+    if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+    return Math.floor(s / 86400) + 'd ' + Math.floor((s % 86400) / 3600) + 'h';
+  }
+
+  function fmtBytes(n) {
+    if (n == null) return 'unknown';
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+
+  function setNum(id, value) {
+    const n = $(id);
+    const text = String(value);
+    if (n.textContent === text) return;
+    const first = n.textContent === '–';
+    n.textContent = text;
+    if (first) return;
+    n.classList.remove('is-bumped');
+    void n.offsetWidth;            // restart the animation
+    n.classList.add('is-bumped');
+  }
+
+  function spark(values, kind) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'spark spark--' + kind);
+    svg.setAttribute('viewBox', '0 0 96 22');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const pts = values.filter((v) => v != null);
+    if (pts.length < 2) return svg;
+    const max = Math.max.apply(null, pts), min = Math.min.apply(null, pts);
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('points', pts.map((v, i) => (i * 96 / (pts.length - 1)).toFixed(1) + ',' +
+      (max === min ? 11 : 20 - (v - min) * 18 / (max - min)).toFixed(1)).join(' '));
+    svg.appendChild(line);
+    const t = document.createElementNS(ns, 'title');
+    t.textContent = 'From ' + fmtN(pts[0]) + ' to ' + fmtN(pts[pts.length - 1]) + ' entries (lowest ' + fmtN(min) + ', highest ' + fmtN(max) + ')';
+    svg.appendChild(t);
+    return svg;
+  }
+
+  function pill(kind, text) { return el('span', 'pill pill--' + kind, text); }
+
+  function renderFeeds(d) {
+    const body = $('ovFeeds');
+    body.textContent = '';
+    const fetched = d.server.fetch_stats;
+    $('ovFetchHead').hidden = !fetched;
+    $('ovFetchByHead').hidden = !fetched;
+    const now = Date.now();
+    d.feeds.forEach((f) => {
+      const tr = document.createElement('tr');
+      if (f.error) { tr.className = 'has-error'; tr.title = f.error; }
+      const file = el('td', 'file');
+      const a = el('a', null, f.file);
+      a.href = d.server.feed_link ? d.server.feed_link + encodeURIComponent(f.file) : '#';
+      a.target = '_blank'; a.rel = 'noopener'; a.title = f.label;
+      file.appendChild(a);
+      const kind = el('td');
+      kind.appendChild(pill(f.kind, { console: 'Console', imported: 'Imported', asn: 'ASN' }[f.kind] || f.kind));
+      const pending = f.expires ? el('td', f.expired ? 'warnish' : 'n', fmtN(f.pending) + (f.expired ? ' · ' + fmtN(f.expired) + ' due' : '')) : el('td', 'dim', '—');
+      if (f.expires) pending.title = fmtN(f.expiring_24h) + ' in the next 24 hours' + (f.untracked ? '; ' + fmtN(f.untracked) + ' added by hand never expire' : '');
+      const next = el('td', null, f.next_expiry ? 'in ' + fmtSpan((new Date(f.next_expiry) - now) / 1000) : '');
+      if (f.next_expiry) next.title = fmtWhen(f.next_expiry);
+      tr.append(file, kind, el('td', 'n', fmtN(f.entries)), pending, next, el('td', null, f.updated ? fmtDate(f.updated) : ''));
+      if (fetched) {
+        const by = el('td', null, f.last_fetch ? f.last_client + ' · ' + fmtSpan(now / 1000 - f.last_fetch) + ' ago' : '');
+        tr.append(el('td', 'n', fmtN(f.fetches)), by);
+      }
+      const trend = el('td');
+      trend.appendChild(spark(f.trend || [], f.kind));
+      tr.appendChild(trend);
+      body.appendChild(tr);
+    });
+    $('ovFeedsMeta').textContent = d.totals.problems ? d.totals.problems + (d.totals.problems === 1 ? ' feed has' : ' feeds have') + ' a problem' : '';
+    $('ovFeedsNote').textContent = 'Pending expiration counts entries that will be removed when their block duration ends. ' +
+      'The trend is the number of entries over the last ' + (d.trend_hours >= 48 ? Math.round(d.trend_hours / 24) + ' days' : Math.max(1, Math.round(d.trend_hours)) + ' hours') +
+      ', stored every 15 minutes. Times are UTC.';
+  }
+
+  function renderServer(d) {
+    const s = d.server, dl = $('ovServer');
+    dl.textContent = '';
+    const row = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k), el('dd', null, String(v))); };
+    (s.rows || []).forEach((r) => row(r[0], r[1]));
+    row('Started', new Date(s.started * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC');
+    row('Running for', fmtSpan(s.uptime));
+    row('Console', s.console);
+    row('Feed listener', s.feeds || (s.edition === 'local' ? 'off' : ''));
+    row('Sign-in', s.auth + (s.saml ? ', with single sign-on' : ''));
+    row('Policy', 'version ' + s.policy_version + (s.policy_updated_by ? ', saved by ' + s.policy_updated_by + ' ' + fmtDate(s.policy_updated_at) : ''));
+    row('Requests served', fmtN(d.live.totals.console) + ' console' + (s.fetch_stats ? ' · ' + fmtN(d.live.totals.feeds) + ' feed' : ''));
+    if (s.peak_memory) row('Peak memory', fmtBytes(s.peak_memory));
+    if (s.data) row('Data folder', fmtBytes(s.data.bytes) + ' in ' + fmtN(s.data.files) + ' files');
+    row('Location', s.data_dir);
+    if (s.prune_seconds) row('Expiry check', 'every ' + fmtSpan(s.prune_seconds));
+    row('Runtime', s.python ? 'Python ' + s.python + (s.platform ? ' on ' + s.platform : '') : '');
+  }
+
+  function renderSessions(l) {
+    const s = l.sessions, list = $('ovSessions');
+    setNum('tSessions', fmtN(s.count));
+    $('tSessionsSub').textContent = s.what;
+    list.textContent = '';
+    const now = Date.now() / 1000;
+    (s.list || []).forEach((p) => {
+      const li = document.createElement('li');
+      const how = { entra: 'Microsoft Entra ID', saml: 'single sign-on', local: 'administrator', none: 'no sign-in' }[p.method] || p.method || '';
+      const when = p.expires ? 'ends in ' + fmtSpan(p.expires - now) : p.last_seen ? 'seen ' + fmtSpan(now - p.last_seen) + ' ago' : '';
+      li.append(el('span', null, p.user), el('small', null, [how, when].filter(Boolean).join(' · ')));
+      list.appendChild(li);
+    });
+    $('ovSessEmpty').hidden = (s.list || []).length > 0;
+    $('ovSessEmptyText').textContent = 'Nobody has used the console on this instance in the last 15 minutes.';
+    $('ovSessMeta').textContent = fmtN(s.count) + ' ' + s.what;
+    $('ovSessNote').textContent = fmtN(l.console_clients) + ' console ' + (l.console_clients === 1 ? 'address' : 'addresses') + ' in the last 5 minutes' +
+      (l.feed_clients != null && ov.data && ov.data.server.fetch_stats ? ' · ' + fmtN(l.feed_clients) + ' feed ' + (l.feed_clients === 1 ? 'client' : 'clients') + ' in the last hour' : '') +
+      '. Counted in memory on this instance of the app only; it starts again from zero when the instance is recycled.';
+  }
+
+  function renderRate(l) {
+    const svg = $('ovRate');
+    svg.textContent = '';
+    const max = Math.max(1, Math.max.apply(null, l.rate));
+    const w = 180 / l.rate.length;
+    l.rate.forEach((v, i) => {
+      if (!v) return;
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      const h = Math.max(2, v * 22 / max);
+      r.setAttribute('x', (i * w).toFixed(2)); r.setAttribute('y', (24 - h).toFixed(2));
+      r.setAttribute('width', Math.max(1, w - 1).toFixed(2)); r.setAttribute('height', h.toFixed(2));
+      svg.appendChild(r);
+    });
+    setNum('tRate', fmtN(l.per_minute));
+    $('tRateSub').textContent = fmtN(l.totals.console + l.totals.feeds) + ' since start';
+  }
+
+  function renderLive(l, fresh) {
+    renderSessions(l);
+    renderRate(l);
+    if (ov.paused) return;
+    const body = $('ovLive');
+    if (fresh) body.textContent = '';
+    l.recent.forEach((r) => {
+      if (r.seq <= ov.seq && !fresh) return;
+      const tr = document.createElement('tr');
+      if (!fresh) tr.className = 'is-new';
+      const listener = el('td');
+      listener.appendChild(pill(r.listener, r.listener === 'feeds' ? 'Feeds' : 'Console'));
+      const path = el('td', 'path', r.path);
+      path.title = r.path;
+      tr.append(el('td', null, new Date(r.at * 1000).toLocaleTimeString('en-GB')), listener, el('td', 'n', r.client),
+        el('td', null, r.method), path, el('td', 'code--' + String(r.status)[0], String(r.status)), el('td', 'dim', String(r.ms)), el('td', null, r.user || ''));
+      body.insertBefore(tr, body.firstChild);
+    });
+    while (body.rows.length > 100) body.deleteRow(-1);
+    ov.seq = Math.max(ov.seq, l.seq);
+    $('ovLiveEmpty').hidden = body.rows.length > 0;
+    $('ovLiveMeta').textContent = fmtN(l.per_minute) + ' in the last minute';
+  }
+
+  function renderOverview(d) {
+    ov.data = d;
+    const t = d.totals;
+    setNum('tFeeds', fmtN(t.feeds));
+    const kinds = d.feeds.reduce((m, f) => { m[f.kind] = (m[f.kind] || 0) + 1; return m; }, {});
+    $('tFeedsSub').textContent = [kinds.console ? kinds.console + ' console' : '', kinds.imported ? kinds.imported + ' imported' : '', kinds.asn ? kinds.asn + ' ASN' : ''].filter(Boolean).join(' · ');
+    setNum('tEntries', fmtN(t.entries));
+    $('tEntriesSub').textContent = 'across every feed';
+    setNum('tPending', fmtN(t.pending));
+    $('tPendingSub').textContent = t.expired ? fmtN(t.expired) + ' due for removal now' : 'will be removed on time';
+    setNum('tSoon', fmtN(t.expiring_24h));
+    const next = d.feeds.map((f) => f.next_expiry).filter(Boolean).sort()[0];
+    $('tSoonSub').textContent = next ? 'next in ' + fmtSpan((new Date(next) - Date.now()) / 1000) : 'nothing scheduled';
+    $('ovMeta').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB');
+    renderFeeds(d);
+    renderServer(d);
+    $('ovLiveNote').textContent = d.server.live_note || '';
+  }
+
+  async function loadOverview() {
+    const res = await api('/api/overview');
+    if (!res.ok) { $('ovMeta').textContent = res.data.message || 'Could not load'; return; }
+    const first = !ov.data;
+    renderOverview(res.data);
+    if (first || !ov.seq) renderLive(res.data.live, true);
+  }
+
+  async function loadLive() {
+    if (!ov.data) return;
+    const res = await api('/api/live?since=' + ov.seq);
+    if (res.ok) renderLive(res.data, false);
+  }
+
+  function stopOverview() {
+    clearInterval(ov.timer); clearInterval(ov.liveTimer);
+    ov.timer = ov.liveTimer = null;
+  }
+
+  function startOverview() {
+    stopOverview();
+    if (document.hidden) return;
+    loadOverview();
+    ov.timer = setInterval(loadOverview, 10000);
+    ov.liveTimer = setInterval(loadLive, 2000);
+  }
+
+  function togglePause() {
+    ov.paused = !ov.paused;
+    $('ovPause').textContent = ov.paused ? 'Resume' : 'Pause';
+    $('ovLiveDot').classList.toggle('is-paused', ov.paused);
+  }
+
+  /* ---------- Policy: applying it to the page ---------- */
+  function applyPolicy(p) {
+    const keep = policy ? { feed: $('feed').value, ttl: $('ttl').value, category: $('category').value, source: $('source').value } : {};
+    policy = p;
+    validator = EDLValidate.createValidator(policy);
+    const status = $('policyStatus');
+    status.classList.remove('is-bad');
+    status.classList.add('is-ok');
+    $('policyStatusText').textContent = 'Policy v' + policy.version + ' active';
+    $('policyStatusEditText').textContent = 'Edit policy v' + policy.version;
+    status.title = policy.updated_by ? 'Version ' + policy.version + ', saved by ' + policy.updated_by + ' ' + fmtWhen(policy.updated_at) : 'Version ' + policy.version;
+    enhanceSelect($('feed'), policy.feeds.map((f) => ({ value: f.id, label: f.label, hint: f.hint }))).choose(keep.feed);
+    enhanceSelect($('ttl'), policy.ttl_hours.map((t) => ({ value: String(t.hours), label: t.label })))
+      .choose(policy.ttl_hours.some((t) => String(t.hours) === keep.ttl) ? keep.ttl : policy.default_ttl_hours);
+    enhanceSelect($('category'), policy.categories.map((c) => ({ value: c.id, label: c.label }))).choose(keep.category);
+    enhanceSelect($('source'), policy.sources.map((s) => ({ value: s.id, label: s.label }))).choose(keep.source);
+    $('purgeFeeds').textContent = policy.feeds.filter((f) => f.ttl).map((f) => f.label).join(', ');
+    $('policy').textContent = '';
+    renderPolicy();
+    onFeedChange();
+    runValidation();
+  }
+
+  /* ---------- Policy editor ---------- */
+  // A table per part of the policy, edited in place like the IOC viewer. Nothing is
+  // written until Save, which makes the next version; earlier versions stay available.
+  const pe = { tab: 'protected', draft: null, orig: null, history: [], filter: '' };
+  const idCols = [{ f: 'id', h: 'Short name (stored with each request)', c: 'cell--m' }, { f: 'label', h: 'Shown as', c: 'cell--l' }];
+  const PTABS = [
+    { id: 'protected', label: 'Never-block list', key: 'protected', blank: () => ({ group: 'Other', cidr: '', label: '' }),
+      cols: [{ f: 'cidr', h: 'Address or range', c: 'cell--s' }, { f: 'label', h: 'What it is', c: 'cell--l' }, { f: 'group', h: 'Group', c: 'cell--m' }],
+      note: 'Requests that touch any of these are refused. Enter one address or CIDR range per row.' },
+    { id: 'limits', label: 'Limits', form: true, note: 'How much one request may block.' },
+    { id: 'ttl', label: 'Durations', key: 'ttl_hours', blank: () => ({ hours: '', label: '' }),
+      cols: [{ f: 'hours', h: 'Hours', c: 'cell--s', num: true }, { f: 'label', h: 'Shown as', c: 'cell--l' }],
+      note: 'The block durations offered on the request form.' },
+    { id: 'categories', label: 'Categories', key: 'categories', blank: () => ({ id: '', label: '' }), cols: idCols, note: 'The threat categories offered on the request form.' },
+    { id: 'sources', label: 'Sources', key: 'sources', blank: () => ({ id: '', label: '' }), cols: idCols, note: 'The detection sources offered on the request form.' },
+    { id: 'feeds', label: 'Feeds', key: 'feeds', fixed: true,
+      cols: [{ f: 'id', h: 'Feed', ro: true }, { f: 'label', h: 'Name', c: 'cell--m' }, { f: 'hint', h: 'Description', c: 'cell--l' },
+        { f: 'exempt', h: 'Never-block ranges allowed in this feed', c: 'cell--m', list: true }],
+      note: 'Feeds can be renamed here. A range allowed in a feed must match a never-block row exactly; separate several with commas.' },
+    { id: 'history', label: 'Versions', history: true, note: 'Every saved version is kept. Loading one puts it in the editor; it becomes active when you save.' },
+  ];
+  const copy = (o) => JSON.parse(JSON.stringify(o));
+  const peDirty = () => JSON.stringify(pe.draft) !== JSON.stringify(pe.orig);
+
+  function peTabs() {
+    const tabs = $('polTabs');
+    tabs.textContent = '';
+    PTABS.forEach((t) => {
+      const b = el('button', 'tab', t.label);
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(t.id === pe.tab));
+      const n = t.key ? pe.draft[t.key].length : t.history ? pe.history.length : null;
+      if (n != null) b.appendChild(el('small', null, String(n)));
+      if (t.key && JSON.stringify(pe.draft[t.key]) !== JSON.stringify(pe.orig[t.key])) b.classList.add('is-dirty');
+      if (t.form && ['max_entries', 'max_reason_length', 'allow_ipv6', 'min_prefix', 'default_ttl_hours'].some((k) => JSON.stringify(pe.draft[k]) !== JSON.stringify(pe.orig[k]))) b.classList.add('is-dirty');
+      b.addEventListener('click', () => { pe.tab = t.id; pe.filter = ''; $('polFilter').value = ''; renderEditor(); });
+      tabs.appendChild(b);
+    });
+  }
+
+  function peFooter() {
+    const dirty = peDirty();
+    $('polSave').disabled = !dirty;
+    $('polDiscard').disabled = !dirty;
+    $('polChanges').textContent = dirty ? 'Unsaved changes · saving makes version ' + (pe.orig.version + 1) : '';
+    $('polDlgMeta').textContent = 'Version ' + pe.orig.version + ' is active' + (pe.orig.updated_by ? ' · saved by ' + pe.orig.updated_by + ' ' + fmtDate(pe.orig.updated_at) : '');
+  }
+
+  function peChanged() { peTabs(); peFooter(); }
+
+  function renderEditor() {
+    const tab = PTABS.find((t) => t.id === pe.tab);
+    const head = $('polHead'), body = $('polBody');
+    head.textContent = ''; body.textContent = '';
+    $('polError').hidden = true;
+    $('polForm').hidden = !tab.form;
+    $('polAdd').hidden = !tab.key || !!tab.fixed;
+    $('polFilter').hidden = !tab.key;
+    $('polNote').textContent = tab.note;
+    $('polEmpty').hidden = true;
+    peChanged();
+    if (tab.form) {
+      const d = pe.draft;
+      $('polV4').value = d.min_prefix.v4; $('polV6').value = d.min_prefix.v6;
+      $('polMax').value = d.max_entries; $('polReason').value = d.max_reason_length; $('polV6On').checked = !!d.allow_ipv6;
+      const sel = $('polDefault');
+      sel.textContent = '';
+      d.ttl_hours.forEach((t) => { const o = el('option', null, t.label || t.hours + ' hours'); o.value = String(t.hours); sel.appendChild(o); });
+      sel.value = String(d.default_ttl_hours);
+      return;
+    }
+    const hr = document.createElement('tr');
+    if (tab.history) {
+      ['Version', 'Saved by', 'Saved (UTC)', ''].forEach((h) => hr.appendChild(el('th', null, h)));
+      head.appendChild(hr);
+      pe.history.forEach((h) => {
+        const tr = document.createElement('tr');
+        const act = el('td', 'act');
+        if (h.version === pe.orig.version) act.appendChild(pill('ok', 'Active'));
+        else {
+          const b = el('button', 'linkbtn', 'Load into editor');
+          b.type = 'button';
+          b.addEventListener('click', () => loadVersion(h.version));
+          act.appendChild(b);
+        }
+        tr.append(el('td', 'ro', 'Version ' + h.version), el('td', 'ro', h.saved_by || ''), el('td', null, h.saved_at ? fmtDate(h.saved_at) : ''), act);
+        body.appendChild(tr);
+      });
+      $('polEmpty').hidden = pe.history.length > 0;
+      $('polEmptyText').textContent = 'No earlier versions yet. The first save keeps the policy the console came with as version ' + pe.orig.version + '.';
+      return;
+    }
+    hr.appendChild(el('th', null, '#'));
+    tab.cols.forEach((c) => hr.appendChild(el('th', null, c.h)));
+    hr.appendChild(el('th', null, ''));
+    head.appendChild(hr);
+    const rows = pe.draft[tab.key];
+    const q = pe.filter.trim().toLowerCase();
+    const seen = {};
+    rows.forEach((r) => { const k = String(r[tab.cols[0].f]).trim().toLowerCase(); seen[k] = (seen[k] || 0) + 1; });
+    let shown = 0;
+    rows.forEach((row, i) => {
+      if (q && !tab.cols.some((c) => String(row[c.f] == null ? '' : row[c.f]).toLowerCase().includes(q))) return;
+      shown++;
+      const tr = document.createElement('tr');
+      tr.appendChild(el('td', 'num', String(i + 1)));
+      tab.cols.forEach((c, ci) => {
+        if (c.ro) { tr.appendChild(el('td', 'ro', row[c.f])); return; }
+        const td = el('td', 'cell ' + (c.c || ''));
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.spellcheck = false;
+        input.autocomplete = 'off';
+        input.setAttribute('aria-label', c.h);
+        input.value = c.list ? (row[c.f] || []).join(', ') : row[c.f] == null ? '' : row[c.f];
+        const mark = () => {
+          const v = String(row[c.f] == null ? '' : row[c.f]).trim();
+          const first = ci === 0 && !c.list;
+          td.classList.toggle('is-invalid', !!((!c.list && c.f !== 'group' && c.f !== 'hint' && !v) || (first && seen[v.toLowerCase()] > 1) || (c.num && !/^\d+$/.test(v))));
+        };
+        input.addEventListener('input', () => {
+          const v = input.value;
+          if (c.list) { const parts = v.split(/[\s,]+/).filter(Boolean); if (parts.length) row[c.f] = parts; else delete row[c.f]; }
+          else row[c.f] = c.num && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v;
+          mark();
+          peChanged();
+        });
+        mark();
+        td.appendChild(input);
+        tr.appendChild(td);
+      });
+      const act = el('td', 'act');
+      if (!tab.fixed) {
+        const del = el('button', 'rowbtn', '✕');
+        del.type = 'button';
+        del.title = 'Remove this row';
+        del.setAttribute('aria-label', 'Remove this row');
+        del.addEventListener('click', () => { rows.splice(i, 1); renderEditor(); });
+        act.appendChild(del);
+      }
+      tr.appendChild(act);
+      body.appendChild(tr);
+    });
+    $('polEmpty').hidden = shown > 0;
+    $('polEmptyText').textContent = q ? 'No rows match the filter.' : 'No rows.';
+  }
+
+  async function loadVersion(n) {
+    const res = await api('/api/policy?version=' + n);
+    if (!res.ok) { snack(res.data.message || 'Could not load that version.'); return; }
+    const old = res.data.policy;
+    // Which feeds exist cannot change, so the current feeds keep their place and take the old names.
+    const feeds = pe.orig.feeds.map((f) => Object.assign(copy(f), (old.feeds || []).filter((o) => o.id === f.id).map((o) => {
+      const part = { label: o.label, hint: o.hint || '' };
+      if (o.exempt) part.exempt = o.exempt;
+      return part;
+    })[0] || {}));
+    pe.draft = Object.assign(copy(pe.orig), copy(old), { feeds, version: pe.orig.version, updated_at: pe.orig.updated_at, updated_by: pe.orig.updated_by });
+    if (!pe.orig.updated_at) { delete pe.draft.updated_at; delete pe.draft.updated_by; }
+    pe.tab = 'protected';
+    renderEditor();
+    snack('Version ' + n + ' is in the editor. Save to make it the active policy.');
+  }
+
+  async function openPolicyEditor() {
+    const res = await api('/api/policy');
+    if (!res.ok) { snack(res.data.message || 'Could not load the policy.'); return; }
+    if (!res.data.can_edit) { snack('Only an administrator can change the policy.'); return; }
+    pe.orig = res.data.policy;
+    pe.draft = copy(pe.orig);
+    pe.history = res.data.history || [];
+    pe.tab = 'protected'; pe.filter = ''; $('polFilter').value = '';
+    renderEditor();
+    if (!$('polDialog').open) $('polDialog').showModal();
+  }
+
+  async function savePolicy() {
+    $('polError').hidden = true;
+    $('polSave').disabled = true;
+    const res = await api('/api/policy', { base_version: pe.orig.version, policy: pe.draft });
+    if (!res.ok) {
+      $('polError').textContent = res.data.message || 'Could not save the policy.';
+      $('polError').hidden = false;
+      peFooter();
+      return;
+    }
+    pe.orig = res.data.policy;
+    pe.draft = copy(pe.orig);
+    pe.history = res.data.history || [];
+    applyPolicy(copy(pe.orig));      // the version on the header button and the request form follow at once
+    renderEditor();
+    snack('Policy version ' + pe.orig.version + ' is active.');
+    if (view === 'overview') loadOverview();
+  }
+
+  function closePolicyEditor() {
+    if (peDirty() && !confirm('Close without saving? Your changes to the policy will be lost.')) return;
+    $('polDialog').close();
+  }
+
   /* ---------- Boot ---------- */
   async function init() {
     const status = $('policyStatus');
+    let loaded;
     try {
       const res = await fetch('policy.json', { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      policy = await res.json();
-      validator = EDLValidate.createValidator(policy);
+      loaded = await res.json();
+      validator = EDLValidate.createValidator(loaded);
     } catch (e) {
       status.classList.add('is-bad');
       $('policyStatusText').textContent = 'Policy failed to load';
       snack('Could not load the never-block policy; submissions are disabled.');
       return;
     }
-    status.classList.add('is-ok');
-    $('policyStatusText').textContent = 'Policy v' + policy.version + ' active';
-
-    enhanceSelect($('feed'), policy.feeds.map((f) => ({ value: f.id, label: f.label, hint: f.hint })));
-    enhanceSelect($('ttl'), policy.ttl_hours.map((t) => ({ value: String(t.hours), label: t.label })))
-      .choose(policy.default_ttl_hours);
-    enhanceSelect($('category'), policy.categories.map((c) => ({ value: c.id, label: c.label })));
-    enhanceSelect($('source'), policy.sources.map((s) => ({ value: s.id, label: s.label })));
 
     $('feed').addEventListener('change', onFeedChange);
     $('ips').addEventListener('input', runValidation);
@@ -689,7 +1319,6 @@
     $('reviewBtn').addEventListener('click', review);
     $('dlgCancel').addEventListener('click', () => $('reviewDialog').close());
     $('dlgSubmit').addEventListener('click', submit);
-    $('purgeFeeds').textContent = policy.feeds.filter((f) => f.ttl).map((f) => f.label).join(', ');
     $('purgeBtn').addEventListener('click', () => $('purgeDialog').showModal());
     $('purgeCancel').addEventListener('click', () => $('purgeDialog').close());
     $('purgeSubmit').addEventListener('click', purge);
@@ -698,6 +1327,24 @@
     $('logRefresh').addEventListener('click', loadLog);
     $('logClose').addEventListener('click', () => $('logDialog').close());
     $('progressClose').addEventListener('click', () => $('progressDialog').close());
+
+    $('aggBtn').addEventListener('click', () => openSources('aggDialog'));
+    $('asnBtn').addEventListener('click', () => openSources('asnDialog'));
+    ['aggDialog', 'asnDialog'].forEach((id) => $(id).addEventListener('close', closeSources));
+    $('aggClose').addEventListener('click', () => $('aggDialog').close());
+    $('asnClose').addEventListener('click', () => $('asnDialog').close());
+    $('aggRefresh').addEventListener('click', loadSources);
+    $('asnRefresh').addEventListener('click', loadSources);
+    $('aggAdd').addEventListener('click', addImport);
+    $('asnAdd').addEventListener('click', addAsn);
+    $('aggUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') addImport(); });
+    $('asnNumber').addEventListener('keydown', (e) => { if (e.key === 'Enter') addAsn(); });
+    $('asnRebuild').addEventListener('click', async () => {
+      if (await changeSources({ action: 'asn-refresh' }, 'asnError')) snack('Every ASN feed will be rebuilt from freshly downloaded registry files. ' + ((src.data && src.data.asn_wait) || ''));
+    });
+    $('asnTimeSave').addEventListener('click', async () => {
+      if (await changeSources({ action: 'asn-time', time: $('asnTime').value }, 'asnError')) snack('ASN feeds are rebuilt daily at ' + $('asnTime').value + '.');
+    });
 
     $('viewerBtn').addEventListener('click', openViewer);
     $('viewerClose').addEventListener('click', () => $('viewerDialog').close());
@@ -713,11 +1360,37 @@
       const inputs = $('viewerBody').querySelectorAll('tr:last-child input');
       if (inputs[0]) { inputs[0].scrollIntoView({ block: 'nearest' }); inputs[0].focus(); }
     });
-    loadMe();
+    document.querySelectorAll('.btn--nav').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+    window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stopOverview(); else if (view === 'overview') startOverview(); });
+    $('ovPause').addEventListener('click', togglePause);
 
-    renderPolicy();
-    onFeedChange();
-    runValidation();
+    $('policyStatus').addEventListener('click', openPolicyEditor);
+    $('polEditBtn').addEventListener('click', openPolicyEditor);
+    $('polClose').addEventListener('click', closePolicyEditor);
+    $('polDialog').addEventListener('cancel', (e) => { if (peDirty()) { e.preventDefault(); closePolicyEditor(); } });
+    $('polSave').addEventListener('click', savePolicy);
+    $('polDiscard').addEventListener('click', () => { pe.draft = copy(pe.orig); renderEditor(); });
+    $('polFilter').addEventListener('input', (e) => { pe.filter = e.target.value; renderEditor(); });
+    $('polAdd').addEventListener('click', () => {
+      const tab = PTABS.find((t) => t.id === pe.tab);
+      pe.filter = ''; $('polFilter').value = '';
+      pe.draft[tab.key].push(tab.blank());
+      renderEditor();
+      const input = $('polBody').querySelector('tr:last-child input');
+      if (input) { input.scrollIntoView({ block: 'nearest' }); input.focus(); }
+    });
+    const num = (id, set) => $(id).addEventListener('input', () => { const v = $(id).value.trim(); set(/^\d+$/.test(v) ? Number(v) : v); peChanged(); });
+    num('polV4', (v) => { pe.draft.min_prefix.v4 = v; });
+    num('polV6', (v) => { pe.draft.min_prefix.v6 = v; });
+    num('polMax', (v) => { pe.draft.max_entries = v; });
+    num('polReason', (v) => { pe.draft.max_reason_length = v; });
+    $('polDefault').addEventListener('change', () => { pe.draft.default_ttl_hours = Number($('polDefault').value); peChanged(); });
+    $('polV6On').addEventListener('change', () => { pe.draft.allow_ipv6 = $('polV6On').checked; peChanged(); });
+
+    applyPolicy(loaded);
+    loadMe();
+    showView(location.hash.slice(1) || 'overview');
   }
 
   init();

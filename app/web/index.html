@@ -20,10 +20,26 @@
     </div>
   </div>
   <div class="appbar__actions">
-    <span class="status" id="policyStatus"><span class="status__dot"></span><span id="policyStatusText">Loading policy</span></span>
+    <button class="status" id="policyStatus" type="button" disabled><span class="status__dot"></span><span class="status__text" id="policyStatusText">Loading policy</span><span class="status__edit" id="policyStatusEdit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.2V21h3.8L17.8 9.9l-3.7-3.7L3 17.2ZM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7L20.7 7Z"/></svg><span id="policyStatusEditText">Edit policy</span></span></button>
+    <button class="btn btn--tonal btn--nav" id="navOverview" type="button" data-view="overview">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z"/></svg>
+      Overview
+    </button>
+    <button class="btn btn--tonal btn--nav btn--block" id="navBlocking" type="button" data-view="blocking">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5.2 3.4 9.7 8 11 4.6-1.3 8-5.8 8-11V5l-8-3Zm3.5 12.1-1.4 1.4L12 13.4l-2.1 2.1-1.4-1.4 2.1-2.1-2.1-2.1 1.4-1.4 2.1 2.1 2.1-2.1 1.4 1.4-2.1 2.1 2.1 2.1Z"/></svg>
+      Blocking
+    </button>
     <button class="btn btn--tonal" id="viewerBtn" type="button" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14h18V5H3Zm6 12H5v-2h4v2Zm0-4H5v-2h4v2Zm0-4H5V7h4v2Zm10 8h-8v-2h8v2Zm0-4h-8v-2h8v2Zm0-4h-8V7h8v2Z"/></svg>
       IOC viewer
+    </button>
+    <button class="btn btn--tonal btn--agg" id="aggBtn" type="button" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 15.6a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM4 4.4v2.9c7 0 12.7 5.7 12.7 12.7h2.9C19.6 11.4 12.6 4.4 4 4.4Zm0 5.7V13c3.9 0 7 3.1 7 7h2.9c0-5.5-4.4-9.9-9.9-9.9Z"/></svg>
+      Feed aggregator
+    </button>
+    <button class="btn btn--tonal btn--asn" id="asnBtn" type="button" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM2.5 18a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM16.5 18a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM9.8 13a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0ZM11.2 7h1.6v4.5h-1.6ZM10.92 14.88 7.02 17.28 6.18 15.92 10.08 13.52ZM13.08 14.88 16.98 17.28 17.82 15.92 13.92 13.52Z"/></svg>
+      BGP ASN
     </button>
     <button class="btn btn--outlined" id="purgeBtn" type="button" disabled>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 16h4v2h-4v-2Zm0-8h7v2h-7V8Zm0 4h6v2h-6v-2ZM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10ZM14 5h-3l-1-1H6L5 5H2v2h12V5Z"/></svg>
@@ -37,7 +53,70 @@
   </div>
 </header>
 
-<main class="layout">
+<main>
+<div class="view layout" id="viewOverview" hidden>
+  <section class="card card--wide" aria-labelledby="ovTitle">
+    <div class="card__head">
+      <h1 class="card__title" id="ovTitle">Overview</h1>
+      <span class="muted" id="ovMeta"></span>
+    </div>
+    <div class="tiles">
+      <div class="tile tile--feeds"><div class="tile__num" id="tFeeds">–</div><div class="tile__label">Feeds</div><div class="tile__sub" id="tFeedsSub"></div></div>
+      <div class="tile tile--entries"><div class="tile__num" id="tEntries">–</div><div class="tile__label">Entries</div><div class="tile__sub" id="tEntriesSub"></div></div>
+      <div class="tile tile--pending"><div class="tile__num" id="tPending">–</div><div class="tile__label">Pending expiration</div><div class="tile__sub" id="tPendingSub"></div></div>
+      <div class="tile tile--soon"><div class="tile__num" id="tSoon">–</div><div class="tile__label">Expiring in 24 hours</div><div class="tile__sub" id="tSoonSub"></div></div>
+      <div class="tile tile--sessions"><div class="tile__num" id="tSessions">–</div><div class="tile__label">Sessions</div><div class="tile__sub" id="tSessionsSub"></div></div>
+      <div class="tile tile--rate"><div class="tile__num" id="tRate">–</div><div class="tile__label">Requests / minute</div><div class="tile__sub" id="tRateSub"></div></div>
+    </div>
+  </section>
+
+  <section class="card card--wide" aria-labelledby="ovFeedsTitle">
+    <div class="card__head">
+      <h2 class="card__title" id="ovFeedsTitle">Feeds</h2>
+      <span class="muted" id="ovFeedsMeta"></span>
+    </div>
+    <div class="sheet sheet--stats">
+      <table>
+        <thead><tr><th>Feed file</th><th>Kind</th><th>Entries</th><th>Pending expiration</th><th>Next expiry</th><th>Last changed</th><th id="ovFetchHead">Fetched</th><th id="ovFetchByHead">Last fetched by</th><th>Trend</th></tr></thead>
+        <tbody id="ovFeeds"></tbody>
+      </table>
+    </div>
+    <p class="helper" id="ovFeedsNote"></p>
+  </section>
+
+  <section class="card card--wide" aria-labelledby="ovLiveTitle">
+    <div class="card__head">
+      <h2 class="card__title" id="ovLiveTitle"><span class="livedot" id="ovLiveDot" aria-hidden="true"></span>Live requests</h2>
+      <span class="live__tools">
+        <svg class="ratebars" id="ovRate" viewBox="0 0 180 24" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <span class="muted" id="ovLiveMeta"></span>
+        <button class="btn btn--text btn--small" id="ovPause" type="button">Pause</button>
+      </span>
+    </div>
+    <div class="sheet sheet--stats sheet--live">
+      <table>
+        <thead><tr><th>Time</th><th>Listener</th><th>Client</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th><th>User</th></tr></thead>
+        <tbody id="ovLive"></tbody>
+      </table>
+      <div class="empty" id="ovLiveEmpty"><p>No requests yet. They appear here as they arrive.</p></div>
+    </div>
+    <p class="helper" id="ovLiveNote"></p>
+  </section>
+
+  <section class="card" aria-labelledby="ovServerTitle">
+    <div class="card__head"><h2 class="card__title" id="ovServerTitle">Server</h2></div>
+    <dl class="summary summary--kv" id="ovServer"></dl>
+  </section>
+
+  <section class="card" aria-labelledby="ovSessTitle">
+    <div class="card__head"><h2 class="card__title" id="ovSessTitle">Sessions</h2><span class="muted" id="ovSessMeta"></span></div>
+    <ul class="people" id="ovSessions"></ul>
+    <div class="empty" id="ovSessEmpty" hidden><p id="ovSessEmptyText"></p></div>
+    <p class="helper" id="ovSessNote"></p>
+  </section>
+</div>
+
+<div class="view layout" id="viewBlocking" hidden>
   <section class="card" aria-labelledby="reqTitle">
     <div class="card__head">
       <h1 class="card__title" id="reqTitle">New block request</h1>
@@ -118,7 +197,7 @@
   <section class="card card--wide" aria-labelledby="polTitle">
     <div class="card__head">
       <h2 class="card__title" id="polTitle">Never-block policy</h2>
-      <span class="muted" id="polMeta"></span>
+      <span class="card__tools"><span class="muted" id="polMeta"></span><button class="btn btn--text btn--small" id="polEditBtn" type="button" hidden>Edit policy</button></span>
     </div>
     <p class="helper">Anything that touches these ranges is refused here and again by the workflow before it reaches the feed. <span id="exemptNote" hidden>Ranges shown in green are allowed in the selected feed.</span></p>
     <div class="policy" id="policy"></div>
@@ -130,6 +209,7 @@
     <div class="step"><span class="step__n">03</span><div><strong>Authorize</strong><span>Service checks your role and re-validates every entry</span></div></div>
     <div class="step"><span class="step__n">04</span><div><strong>Publish</strong><span>Managed identity writes to the feed blob and the audit log</span></div></div>
   </section>
+</div>
 </main>
 
 <dialog class="dialog" id="reviewDialog" aria-labelledby="dlgTitle">
@@ -174,6 +254,127 @@
   <div class="actions">
     <button class="btn btn--text" id="logRefresh" type="button">Refresh</button>
     <button class="btn btn--filled" id="logClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog--wide dialog--agg" id="aggDialog" aria-labelledby="aggTitle">
+  <div class="viewer__head">
+    <h2 class="dialog__title" id="aggTitle"><span class="dialog__dot" aria-hidden="true"></span>Feed aggregator</h2>
+    <span class="muted" id="aggMeta"></span>
+  </div>
+  <p class="helper src__lead">Import a list published somewhere else. The console fetches it again at the interval you choose and serves its copy next to the other feed files, so the firewall only ever talks to your storage account.</p>
+  <div class="src__form">
+    <label class="field field--text src__name">
+      <input id="aggName" type="text" placeholder=" " maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <span class="field__label">Name (becomes name.txt)</span>
+    </label>
+    <label class="field field--text src__url">
+      <input id="aggUrl" type="url" placeholder=" " maxlength="2000" autocomplete="off" spellcheck="false">
+      <span class="field__label">Address of the list (https://…)</span>
+    </label>
+    <label class="src__pick">
+      <span>Fetch every</span>
+      <select id="aggInterval">
+        <option value="5">5 minutes</option>
+        <option value="15">15 minutes</option>
+        <option value="30">30 minutes</option>
+        <option value="60" selected>1 hour</option>
+        <option value="360">6 hours</option>
+        <option value="720">12 hours</option>
+        <option value="1440">24 hours</option>
+        <option value="10080">7 days</option>
+      </select>
+    </label>
+    <button class="btn btn--filled" id="aggAdd" type="button">Import</button>
+  </div>
+  <label class="check check--opt src__screen"><input type="checkbox" id="aggScreen" checked><span class="check__box" aria-hidden="true"></span><span>Leave out anything that touches the never-block policy</span></label>
+  <p class="auth__error" id="aggError" role="alert" hidden></p>
+  <div class="sheet sheet--src">
+    <table>
+      <thead><tr><th>Feed file</th><th>Imported from</th><th>Every</th><th>Entries</th><th>Left out</th><th>Last fetched</th><th>Status</th><th></th></tr></thead>
+      <tbody id="aggBody"></tbody>
+    </table>
+    <div class="empty" id="aggEmpty" hidden><p>No imported feeds yet.</p></div>
+  </div>
+  <p class="helper" id="aggNote"></p>
+  <div class="actions">
+    <button class="btn btn--text" id="aggRefresh" type="button">Refresh view</button>
+    <button class="btn btn--filled" id="aggClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog--wide dialog--asn" id="asnDialog" aria-labelledby="asnTitle">
+  <div class="viewer__head">
+    <h2 class="dialog__title" id="asnTitle"><span class="dialog__dot" aria-hidden="true"></span>BGP ASN feeds</h2>
+    <span class="muted" id="asnMeta"></span>
+  </div>
+  <p class="helper src__lead">Follow an autonomous system. The console builds a feed of the address blocks registered to the organization that holds the AS number, from the statistics files the regional internet registries (ARIN, RIPE NCC, APNIC, LACNIC, AFRINIC) publish, and rebuilds it every day.</p>
+  <div class="src__form">
+    <label class="field field--text src__name">
+      <input id="asnNumber" type="text" placeholder=" " maxlength="14" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <span class="field__label">AS number (AS64500)</span>
+    </label>
+    <label class="field field--text src__url">
+      <input id="asnLabel" type="text" placeholder=" " maxlength="80" autocomplete="off">
+      <span class="field__label">Note (optional), such as who it belongs to</span>
+    </label>
+    <button class="btn btn--filled" id="asnAdd" type="button">Follow</button>
+    <label class="src__pick src__pick--time">
+      <span>Rebuild daily at</span>
+      <input id="asnTime" type="time" value="00:00" required>
+    </label>
+    <button class="btn btn--text" id="asnTimeSave" type="button">Set time</button>
+  </div>
+  <label class="check check--opt src__screen"><input type="checkbox" id="asnScreen" checked><span class="check__box" aria-hidden="true"></span><span>Leave out anything that touches the never-block policy</span></label>
+  <p class="auth__error" id="asnError" role="alert" hidden></p>
+  <div class="sheet sheet--src">
+    <table>
+      <thead><tr><th>Feed file</th><th>AS</th><th>Note</th><th>Registry</th><th>Blocks</th><th>Left out</th><th>Last built</th><th>Status</th><th></th></tr></thead>
+      <tbody id="asnBody"></tbody>
+    </table>
+    <div class="empty" id="asnEmpty" hidden><p>No AS numbers followed yet.</p></div>
+  </div>
+  <p class="helper" id="asnNote"></p>
+  <p class="helper">This is registration data, not the routing table: blocks the organization holds under a different registry account, or announces on someone else's behalf, are not included.</p>
+  <div class="actions">
+    <button class="btn btn--text" id="asnRebuild" type="button">Rebuild all now</button>
+    <button class="btn btn--text" id="asnRefresh" type="button">Refresh view</button>
+    <button class="btn btn--filled" id="asnClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog class="dialog dialog--wide dialog--pol" id="polDialog" aria-labelledby="polDlgTitle">
+  <div class="viewer__head">
+    <h2 class="dialog__title" id="polDlgTitle"><span class="dialog__dot" aria-hidden="true"></span>Policy editor</h2>
+    <span class="muted" id="polDlgMeta"></span>
+  </div>
+  <div class="viewer__bar">
+    <div class="tabs" id="polTabs" role="tablist"></div>
+    <input class="viewer__filter" id="polFilter" type="search" placeholder="Filter" autocomplete="off" spellcheck="false" aria-label="Filter rows">
+    <button class="btn btn--text btn--small" id="polAdd" type="button">Add row</button>
+  </div>
+  <div class="sheet" id="polSheet">
+    <table>
+      <thead id="polHead"></thead>
+      <tbody id="polBody"></tbody>
+    </table>
+    <div class="polform" id="polForm" hidden>
+      <label class="polform__row"><span>Widest IPv4 range a request may block</span><span class="polform__in"><span>/</span><input id="polV4" type="number" min="1" max="32" step="1"></span></label>
+      <label class="polform__row"><span>Widest IPv6 range a request may block</span><span class="polform__in"><span>/</span><input id="polV6" type="number" min="1" max="128" step="1"></span></label>
+      <label class="polform__row"><span>Most entries in one request</span><span class="polform__in"><input id="polMax" type="number" min="1" max="5000" step="1"></span></label>
+      <label class="polform__row"><span>Longest reason, in characters</span><span class="polform__in"><input id="polReason" type="number" min="20" max="2000" step="1"></span></label>
+      <label class="polform__row"><span>Block duration chosen by default</span><span class="polform__in"><select id="polDefault"></select></span></label>
+      <label class="check check--opt polform__check"><input type="checkbox" id="polV6On"><span class="check__box" aria-hidden="true"></span><span>Accept IPv6 addresses and ranges</span></label>
+    </div>
+    <div class="empty" id="polEmpty" hidden><p id="polEmptyText"></p></div>
+  </div>
+  <p class="auth__error" id="polError" role="alert" hidden></p>
+  <p class="helper" id="polNote"></p>
+  <div class="actions">
+    <span class="viewer__changes" id="polChanges"></span>
+    <button class="btn btn--text" id="polClose" type="button">Close</button>
+    <button class="btn btn--text" id="polDiscard" type="button" disabled>Discard changes</button>
+    <button class="btn btn--filled" id="polSave" type="button" disabled>Save</button>
   </div>
 </dialog>
 

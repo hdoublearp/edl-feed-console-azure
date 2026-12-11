@@ -1,6 +1,8 @@
 """python3 tests/test_console.py  -- the overview (feed statistics, live requests, stored
 metrics) and the policy editor, against a temporary directory in place of blob storage."""
 import base64
+import urllib.parse
+import uuid
 import copy
 import json
 import os
@@ -24,8 +26,32 @@ def check(name, cond):
         print("FAIL", name)
 
 
+ACCOUNT_ID = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/edl-console-rg/providers/Microsoft.Storage/storageAccounts/edlfeeds"
+OWNER = "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+DATA_OWNER = OWNER[:-36] + "b7e6dc6d-f1e8-4753-8033-0f276bb0955b"      # Storage Blob Data Owner: does not count
+CONTRIBUTOR = OWNER[:-36] + "b24988ac-6180-42a0-ab88-20f7382dd24c"
+arm = {"calls": 0, "fail": False, "assignments": {}}      # login -> [(role definition, scope)]
+
+
+def oid_of(login):
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, login))
+
+
+def fake_arm(url):
+    """Stands in for Azure Resource Manager: role assignments for one user at the storage account."""
+    arm["calls"] += 1
+    if arm["fail"]:
+        raise OSError("timed out")
+    assert url.startswith("https://management.azure.com" + ACCOUNT_ID + "/providers/Microsoft.Authorization/roleAssignments?"), url
+    who = [login for login in arm["assignments"] if oid_of(login) in urllib.parse.unquote(url)]
+    rows = [{"properties": {"roleDefinitionId": role, "scope": scope}} for login in who for role, scope in arm["assignments"][login]]
+    if "page=2" in url:
+        return {"value": rows[1:]}
+    return {"value": rows[:1], "nextLink": url + "&page=2"} if len(rows) > 1 else {"value": rows}
+
+
 def principal_header(login, roles):
-    claims = [{"typ": "preferred_username", "val": f"{login}@example.edu"}, {"typ": "oid", "val": f"oid-{login}"},
+    claims = [{"typ": "preferred_username", "val": f"{login}@example.edu"}, {"typ": "oid", "val": oid_of(login)},
               {"typ": "tid", "val": TENANT}, {"typ": "aud", "val": CLIENT}] + [{"typ": "roles", "val": r} for r in roles]
     return base64.b64encode(json.dumps({"auth_typ": "aad", "claims": claims}).encode()).decode()
 
@@ -52,6 +78,9 @@ with tempfile.TemporaryDirectory() as d:
                       EDL_TENANT_ID=TENANT, EDL_AUTH_CLIENT_ID=CLIENT, EDL_BLOB_TEMP="temporary.txt", EDL_BLOB_PERM="permanent.txt",
                       EDL_BLOB_ISOLATION_INBOUND="isolationinbound.txt", EDL_BLOB_ISOLATION_OUTBOUND="isolationoutbound.txt",
                       EDL_CACHE_DIR=str(Path(d) / "cache"), EDL_STORAGE_ACCOUNT="edlconsolestorage", WEBSITE_HOSTNAME=HOST)
+    os.environ["EDL_STORAGE_RESOURCE_ID"] = ACCOUNT_ID
+    os.environ.pop("EDL_DEV_STORAGE_OWNER", None)
+    api.arm_get = fake_arm
     os.environ.pop("EDL_DEV_USER", None)
     store = core.get_store()
     for feed in ("temp", "perm"):
@@ -133,12 +162,28 @@ with tempfile.TemporaryDirectory() as d:
     check("metrics: the trend is thinned and ends on the newest sample", len(trend) <= metrics.TREND_POINTS + 1 and trend[-1] == 4)
 
     # --- policy editor
+    # Who may edit: the Azure role Owner on the feed storage account, not an app role.
+    rg = ACCOUNT_ID.split("/providers/")[0]
+    arm["assignments"] = {
+        "alice": [(CONTRIBUTOR, ACCOUNT_ID), (OWNER, rg)],                    # Owner inherited from the resource group
+        "olga": [(OWNER, ACCOUNT_ID)],                                        # Owner on the account itself, app role Operator
+        "bob": [(CONTRIBUTOR, ACCOUNT_ID), (DATA_OWNER, ACCOUNT_ID)],         # data role only
+        "dave": [(OWNER, ACCOUNT_ID + "/blobServices/default/containers/ioc"),  # Owner of something inside or beside it
+                 (OWNER, rg.replace("edl-console-rg", "other-rg"))],
+    }
+    api._owners.clear()     # answers are remembered for two minutes; alice was asked before she was an owner
     status, pv = call("GET", "/api/policy")
     shipped = pv["policy"]
     check("policy: shown with who may edit", status == 200 and pv["can_edit"] is True and pv["history"] == [] and shipped["version"] == 1)
-    check("me: an administrator may edit the policy, an operator may not", call("GET", "/api/me")[1]["can"]["policy"] is True
-          and call("GET", "/api/me", roles=("EDL.Operator",))[1]["can"]["policy"] is False
-          and call("GET", "/api/policy", roles=("EDL.Operator",))[1]["can_edit"] is False)
+    check("me: an owner inherited from the resource group may edit", call("GET", "/api/me")[1]["can"]["policy"] is True)
+    check("me: an owner of the account with the Operator role may edit", call("GET", "/api/me", roles=("EDL.Operator",), login="olga")[1]["can"]["policy"] is True)
+    check("me: an administrator who is not an owner may not", call("GET", "/api/me", login="bob")[1]["can"]["policy"] is False
+          and call("GET", "/api/policy", login="bob")[1]["can_edit"] is False and "Owner" in call("GET", "/api/policy", login="bob")[1]["why_not"])
+    check("me: owning a container or another resource group does not count", call("GET", "/api/me", login="dave")[1]["can"]["policy"] is False)
+    check("me: someone with no assignment may not", call("GET", "/api/me", login="erin")[1]["can"]["policy"] is False)
+    before = arm["calls"]
+    call("GET", "/api/me"), call("GET", "/api/policy")
+    check("owner check is cached per user", arm["calls"] == before)
 
     def edited(**changes):
         p = copy.deepcopy(shipped)
@@ -169,7 +214,18 @@ with tempfile.TemporaryDirectory() as d:
         check(f"policy refused: {label} ({status})", status == 422 and out["code"] == "rejected")
     check("policy: refusals changed nothing", core.Policy.load().data["version"] == 1 and store.read(core.POLICY_DIR, core.POLICY_FILE)[0] is None)
     check("policy: change without the console header refused", call("POST", "/api/policy", {"base_version": 1, "policy": shipped}, {"X-EDL-Console": ""})[0] == 403)
-    check("policy: an operator cannot save", call("POST", "/api/policy", {"base_version": 1, "policy": shipped}, roles=("EDL.Operator",))[0] == 403)
+    check("policy: an administrator who is not an owner cannot save", call("POST", "/api/policy", {"base_version": 1, "policy": shipped}, login="bob")[0] == 403)
+    arm["fail"] = True
+    status, out = call("POST", "/api/policy", {"base_version": 1, "policy": shipped}, login="frank")
+    check("policy: refused when the owner check cannot be made", status == 403 and "could not check" in out["message"]
+          and call("GET", "/api/me", login="frank")[1]["can"]["policy"] is False)
+    arm["fail"] = False
+    check("policy: a failed check is not remembered", call("GET", "/api/me", login="frank")[1]["can"]["policy"] is False and oid_of("frank") in api._owners)
+    saved_id = os.environ.pop("EDL_STORAGE_RESOURCE_ID")
+    api._owners.clear()
+    check("policy: refused when the storage account is not configured", call("POST", "/api/policy", {"base_version": 1, "policy": shipped})[0] == 403)
+    os.environ["EDL_STORAGE_RESOURCE_ID"] = saved_id
+    check("policy: nothing was saved by any of these", store.read(core.POLICY_DIR, core.POLICY_FILE)[0] is None)
 
     check("before: the address is accepted", core.Policy.load().validate("45.155.1.9")[0] is True)
     renamed = [{**f, "label": "Short-term" if f["id"] == "temp" else f["label"], "ttl": False, "id": f["id"]} for f in shipped["feeds"]]

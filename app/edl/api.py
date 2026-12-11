@@ -19,10 +19,12 @@ import json
 import logging
 import os
 import platform
+import re
 import secrets
 import sys
 import time
 import urllib.parse
+import urllib.request
 
 from . import core, live, metrics, policy_edit, sources
 
@@ -115,9 +117,90 @@ def allowed(principal, key):
 
 
 def permissions(principal, policy):
-    # "sources": imported and ASN feeds. "policy": the policy editor.
-    keys = ["view", "purge", "sources", "policy"] + [f["id"] for f in policy.data["feeds"]]
-    return {k: allowed(principal, k) for k in keys}
+    # "sources": imported and ASN feeds. The policy editor is not an access.json key:
+    # it goes to whoever owns the feed storage account (see can_edit_policy).
+    keys = ["view", "purge", "sources"] + [f["id"] for f in policy.data["feeds"]]
+    return {**{k: allowed(principal, k) for k in keys}, "policy": can_edit_policy(principal)[0]}
+
+
+# --------------------------------------------------------------------------- who may change the policy
+
+# The built-in Azure role "Owner". Not "Storage Blob Data Owner" (a data role that says
+# nothing about who is responsible for the account) and not Contributor.
+OWNER_ROLE_ID = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+OWNER_CACHE_SECONDS = 120
+ARM = "https://management.azure.com"
+GUID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_owners = {}        # object ID -> (checked at, is owner)
+
+
+class OwnerCheckFailed(Exception):
+    """Azure could not be asked who owns the storage account."""
+
+
+def arm_get(url):
+    """GET an Azure Resource Manager URL as the app's managed identity. Tests replace this."""
+    token = core.get_store().credential.get_token(ARM + "/.default").token
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as res:
+        return json.loads(res.read().decode("utf-8"))
+
+
+def is_storage_owner(principal):
+    """Does the signed-in user hold the Owner role on the feed storage account: assigned
+    directly, through a group, or inherited from the resource group, the subscription
+    or a management group? Raises OwnerCheckFailed if Azure cannot be asked."""
+    if os.environ.get("EDL_LOCAL_DIR") and "EDL_DEV_STORAGE_OWNER" in os.environ:   # local test server only
+        return os.environ["EDL_DEV_STORAGE_OWNER"] == "1"
+    account = os.environ.get("EDL_STORAGE_RESOURCE_ID", "").strip().rstrip("/")
+    if not account.lower().startswith("/subscriptions/"):
+        raise OwnerCheckFailed("EDL_STORAGE_RESOURCE_ID is not set to the storage account's resource ID.")
+    if not GUID_RE.fullmatch(principal.oid or ""):
+        raise OwnerCheckFailed("the sign-in carries no usable object ID.")
+    hit = _owners.get(principal.oid)
+    if hit and time.time() - hit[0] < OWNER_CACHE_SECONDS:
+        return hit[1]
+    # assignedTo() returns the user's own assignments and those of every group the user
+    # is in, at this scope and inherited from above it.
+    url = (f"{ARM}{account}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01"
+           "&$filter=" + urllib.parse.quote(f"assignedTo('{principal.oid}')"))
+    owner = False
+    try:
+        for _ in range(20):
+            page = arm_get(url)
+            for item in page.get("value") or []:
+                props = item.get("properties") or {}
+                scope = str(props.get("scope") or "").rstrip("/").lower()
+                covers = scope == "" or account.lower() == scope or account.lower().startswith(scope + "/")
+                if covers and str(props.get("roleDefinitionId") or "").lower().endswith("/" + OWNER_ROLE_ID):
+                    owner = True
+            url = page.get("nextLink")
+            if owner or not url:
+                break
+            if not str(url).startswith(ARM + "/"):
+                raise OwnerCheckFailed("Azure answered with an unexpected address.")
+    except OwnerCheckFailed:
+        raise
+    except Exception as e:
+        log.warning("Could not check who owns the storage account: %s: %s", type(e).__name__, str(e)[:300])
+        raise OwnerCheckFailed(f"{type(e).__name__}: {str(e)[:160]}")
+    if len(_owners) > 500:
+        _owners.clear()
+    _owners[principal.oid] = (time.time(), owner)
+    return owner
+
+
+def can_edit_policy(principal):
+    """(may edit, why not). Only a signed-in user who owns the feed storage account may
+    change the policy. If the check cannot be made, nobody may."""
+    try:
+        if is_storage_owner(principal):
+            return True, ""
+    except OwnerCheckFailed as e:
+        return False, ("The console could not check who owns the storage account, so the policy cannot be changed "
+                       f"right now ({e}). Its identity needs the Reader role on the storage account.")
+    return False, (f"{principal.user} is not an owner of the feed storage account. Changing the policy takes the "
+                   "Azure role Owner on the storage account (assigned there or inherited).")
 
 
 # --------------------------------------------------------------------------- audit
@@ -206,13 +289,18 @@ def storage_hint(e):
 def health(store):
     """Can the app's identity reach the feed and ledger containers?"""
     out = {}
+    try:      # a feed blob that is missing is created here, empty; existing ones are left alone
+        created = core.ensure_feed_blobs(store, core.Policy.load())
+    except Exception as e:
+        created = []
+        log.warning("Could not create missing feed blobs: %s", storage_hint(e))
     for label, (container, name) in (("feed", core.feed_location("temp")), ("ledger", core.ledger_location())):
         try:
             text, _ = store.read(container, name)
             out[label] = {"ok": True, "container": container, "blob": name, "exists": text is not None}
         except Exception as e:
             out[label] = {"ok": False, "container": container, "blob": name, "error": storage_hint(e)}
-    return {"ok": all(v["ok"] for v in out.values()), **out}
+    return {"ok": all(v["ok"] for v in out.values()), **out, "created": created}
 
 
 # --------------------------------------------------------------------------- routing
@@ -315,8 +403,10 @@ def sources_view(store):
 def run_refresh():
     """Five-minute timer: fetch imported feeds that are due, rebuild ASN feeds when
     their daily time has come, and store the feed metrics every 15 minutes."""
+    store, policy = core.get_store(), core.Policy.load()
+    core.ensure_feed_blobs(store, policy)
     sources.run_due()
-    metrics.sample(core.get_store(), core.Policy.load())
+    metrics.sample(store, policy)
 
 
 # --------------------------------------------------------------------------- overview
@@ -405,14 +495,15 @@ def policy_view(store, policy, principal, params):
         if old is None:
             raise HttpError(404, "not_found", "That version is not kept.")
         return {"policy": old}
-    return {"policy": policy.data, "can_edit": allowed(principal, "policy"), "history": policy_edit.history(store)}
+    can, why = can_edit_policy(principal)
+    return {"policy": policy.data, "can_edit": can, "why_not": why, "history": policy_edit.history(store)}
 
 
 def save_policy(store, policy, principal, data):
     now = dt.datetime.now(dt.timezone.utc)
     rid = new_request_id(now)
-    if not allowed(principal, "policy"):
-        message = f"{principal.user} is not authorized to change the policy. It takes the EDL.Admin role."
+    can, message = can_edit_policy(principal)
+    if not can:
         audit(store, rid, now, principal, "policy-save", None, "denied", message)
         raise HttpError(403, "denied", message)
     try:
@@ -533,7 +624,9 @@ def _handle(method, path, headers, body, params, seen):
 
 def run_prune():
     """Hourly timer: remove expired entries."""
-    removed = core.prune(core.get_store(), core.Policy.load())
+    store, policy = core.get_store(), core.Policy.load()
+    core.ensure_feed_blobs(store, policy)
+    removed = core.prune(store, policy)
     for feed_id, values in removed.items():
         log.info("Pruned %d expired entr%s from %s.", len(values), "y" if len(values) == 1 else "ies", feed_id)
     if not removed:

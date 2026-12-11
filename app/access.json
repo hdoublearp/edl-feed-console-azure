@@ -4,6 +4,5 @@
   "perm": { "roles": ["EDL.Operator", "EDL.Admin"] },
   "isolation": { "roles": ["EDL.Operator", "EDL.Admin"] },
   "purge": { "roles": ["EDL.Operator", "EDL.Admin"] },
-  "sources": { "roles": ["EDL.Operator", "EDL.Admin"] },
-  "policy": { "roles": ["EDL.Admin"] }
+  "sources": { "roles": ["EDL.Operator", "EDL.Admin"] }
 }

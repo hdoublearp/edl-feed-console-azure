@@ -8,9 +8,9 @@ Users sign in with their organization's Microsoft account. The console validates
 
 | Feed | Blob (container `ioc` in the feed storage account) | Expiry | Notes |
 |---|---|---|---|
-| Temporary IOC | `temporary.txt` | Chosen duration, 1 hour to 90 days | Blob must already exist. |
-| Permanent IOC | `permanent.txt` | Never | Blob must already exist. Needs a confirmation tick. |
-| Isolation | `isolationinbound.txt`, `isolationoutbound.txt` | Chosen duration | Each request must tick Inbound, Outbound or both. The organization's own ranges are allowed here and in no other feed. Each blob is created by the first request that uses it. |
+| Temporary IOC | `temporary.txt` | Chosen duration, 1 hour to 90 days | |
+| Permanent IOC | `permanent.txt` | Never | Needs a confirmation tick. |
+| Isolation | `isolationinbound.txt`, `isolationoutbound.txt` | Chosen duration | Each request must tick Inbound, Outbound or both. The organization's own ranges are allowed here and in no other feed. |
 
 The never-block list (RFC 1918, RFC 6598, the organization's own ranges, public DNS resolvers, 0.0.0.0 and other special ranges) ships in `app/policy.json` and can be changed in the console's [policy editor](#policy-editor). A request containing any protected or malformed entry is refused as a whole.
 
@@ -49,7 +49,7 @@ The header has a button for each part of the console.
 | **Feed aggregator** | Lists published elsewhere that the console imports and keeps up to date. |
 | **BGP ASN** | Feeds built from the address blocks registered to an AS number. |
 | **Purge stale**, **Request log** | Remove expired entries now; the latest 50 requests. |
-| **Policy v*N* active** | The version of the never-block policy in force. For an administrator, pointing at it turns it into **Edit policy**. |
+| **Policy v*N* active** | The version of the never-block policy in force. Pointing at it turns it into **Edit policy**. Saving a change takes the Azure role Owner on the feed storage account. |
 
 Cards slide into place when you switch between Overview and Blocking. The address ends in `#overview` or `#blocking`, so a reload or a bookmark returns to the same view.
 
@@ -105,7 +105,20 @@ The Function App needs outbound internet access to fetch lists and registry file
 
 ### Policy editor
 
-The never-block list, the limits, the block durations, the categories and sources on the request form, and the feed names can be changed in the console by anyone with the **EDL.Admin** role.
+The never-block list, the limits, the block durations, the categories and sources on the request form, and the feed names can be changed in the console, but only by **a signed-in user who holds the Azure role Owner on the feed storage account**. The app roles do not decide this: an `EDL.Admin` who is not an owner cannot save, and an `EDL.Operator` who is an owner can. For everyone else the header shows the version without **Edit policy**, selecting it says why they cannot edit, and the server refuses a save. The never-block list itself stays visible to everyone in the Blocking view.
+
+What counts as an owner:
+
+- The built-in **Owner** role, assigned to the person or to a group they are in, on the storage account itself or inherited from its resource group, subscription or a management group.
+- Nothing else. **Storage Blob Data Owner**, Contributor and custom roles do not count, and neither does Owner on a single container or on another resource group.
+
+On each save the console asks Azure Resource Manager for the user's role assignments at the storage account, using its managed identity (which has the Reader role on the account for this, and the account's resource ID in the app setting `EDL_STORAGE_RESOURCE_ID`). An answer is remembered for two minutes, so a role that was just granted or removed takes up to two minutes to show. If Azure cannot be asked, or the setting is missing, nobody can save; selecting **Policy v*N* active** says why. To make someone an owner:
+
+```bash
+az role assignment create --assignee someone@example.edu --role Owner --scope $(az storage account show -g $RG -n <storage account> --query id -o tsv)
+```
+
+Owner on a storage account is a strong role: it also lets that person change the account and who has access to it. That is the point of the rule, since such a person could replace the saved policy blob anyway.
 
 1. Point at **Policy v*N* active** in the header; it becomes **Edit policy v*N***. Select it. (The never-block card in the Blocking view has an **Edit policy** button too.)
 2. Edit in place, as in the IOC viewer: one row per range, **Add row**, **✕** to remove, **Filter** to find. The tabs hold the other parts of the policy.
@@ -130,7 +143,7 @@ The saved policy is the blob `policy/policy.json` in the ledger container, with 
 
 ## Setup
 
-There are two ways. **`./deploy.sh`** asks you for the names and does everything, including creating the resource group, the feed storage account and its network security perimeter. The **manual steps** after it do the same by hand, and are the way to go when the storage account and perimeter already exist and you want to see each command.
+There are two ways. **`./deploy.sh`** asks you for the names and does everything, including creating the resource group, the feed storage account and its network security perimeter. Run on top of an existing deployment it updates it instead: see [Update an existing deployment](#update-an-existing-deployment). The **manual steps** after it do the same by hand, for when you want to see each command.
 
 You need, for either:
 
@@ -150,47 +163,84 @@ It asks these questions, each with a default you accept by pressing Enter, then 
 | Question | Default | Notes |
 |---|---|---|
 | Subscription ID | The one `az` is using | |
-| Azure region | `eastus` | |
-| Resource group name | `edl-console-rg` | Created if missing. |
+| Resource group name | `edl-console-rg` | Created if missing. If it holds an earlier deployment, that deployment's values become the defaults for the rest. |
+| Azure region | `eastus`, or the resource group's | |
 | Function App name | `edl-console` | Becomes `https://<name>.azurewebsites.net`; must be unique across Azure. |
-| Sign-in app registration name | `EDL Feed Console` | Reused if one with this name exists. |
+| Sign-in app registration name | `EDL Feed Console` | Reused if it exists (the one the last deployment used, else one with this name). Redirect addresses already on it are kept. |
 | Console source ranges | none; required | Public ranges allowed to open the console, comma-separated. Include the network you are on. |
-| Create the feed storage account | yes | Answer no to use an existing account in the resource group. |
+| Create the feed storage account | yes | Answer no to use an existing account in the resource group. An account that exists and was not created by this script is always used as it is, whatever the answer. |
 | Storage account name | `edlfeeds` + 5 digits | Must be unique across Azure. |
 | Feed container, ledger container | `ioc`, `edl-ledger` | |
 | Allow reading the feed container without credentials | yes | A firewall cannot sign in to Azure, so it reads the feed blobs by URL. Only the feed container; the ledger stays private. |
 | Create a network security perimeter | yes | Limits who can reach the storage account to the ranges below and the console. |
 | Perimeter name, profile name | `edl-console-nsp`, `edl-console-profile` | |
-| Storage source ranges | Same as the console ranges | The firewall that fetches the feeds, and the network you are deploying from. |
+| Storage source ranges | Same as the console ranges | The firewall that fetches the feeds. Add the network you are deploying from if the script should put the empty feed blobs in place itself. |
 | Log Analytics workspace resource ID | empty | Optional; gives you Application Insights logging. |
 | Deploy the console code | yes | |
 | Give yourself the EDL.Admin role | yes | So you can sign in straight away. |
 
 What it then does, in order:
 
-1. Selects the subscription and creates the resource group.
+1. Selects the subscription and creates the resource group if it is not there. In a storage account that is used as it is, creates the feed or ledger container if one is missing (private).
 2. Registers the sign-in application (or reuses it) and requires role assignment to sign in.
-3. Deploys `infra/main.bicep`: managed identity, feed storage account and containers, perimeter with its rules, Function App, host storage, sign-in configuration.
+3. Deploys `infra/main.bicep`: managed identity and its role assignments (write on the two containers, Reader on the storage account), feed storage account and containers, perimeter with its rules, Function App, host storage, sign-in configuration.
 4. Adds the federated credential that lets sign-in use the managed identity, so no client secret exists.
-5. Creates the two empty feed blobs, `temporary.txt` and `permanent.txt`, which the console refuses to create itself. To do this it gives you write access to the feed container and removes it again afterwards.
+5. On a first deployment, creates the four feed blobs, empty, so the feed URLs answer at once. To do this it gives you write access to the feed container and removes it again afterwards. If that fails, or the storage account was already there, nothing is lost: the console creates any missing feed blob itself (see [Feed blobs](#feed-blobs)).
 6. Zips `app/` and deploys it.
-7. Assigns you EDL.Admin.
+7. Assigns you EDL.Admin if you asked for it, and tells you whether you hold the Owner role on the storage account, which is what [editing the policy](#policy-editor) takes. It never grants that role.
 
 At the end it prints the console address, the health check address and the four feed URLs to enter on the firewall.
 
 Things to know:
 
 - **Run it again any time.** It reuses what exists, and your previous answers are the defaults. They are kept in `.deploy.env` (names and choices only, not committed). The values passed to the template are in `.deploy.parameters.json`.
-- **See the commands first** with `./deploy.sh --dry-run`: it asks the same questions and prints every command without running any. `./deploy.sh --yes` skips the final confirmation.
+- **See the commands first** with `./deploy.sh --dry-run`: it asks the same questions and prints every command without running any; it reads nothing from Azure either, so it cannot tell what already exists. `./deploy.sh --yes` skips the final confirmation.
 - **Answers can come from the environment** instead of the keyboard: every question has an `EDL_...` variable (see `.deploy.env` after a run), which becomes that question's default.
 - **Feeds without credentials and without a perimeter** would be readable by anyone on the internet who knows the URL, including the Isolation lists. The script warns and stops unless you confirm.
 - **To remove everything**, delete the resource group and the app registration; the script prints both commands when it finishes.
 
 Then go to [step 7, Test](#7-test).
 
+### Update an existing deployment
+
+To bring a deployment up to date with this repository (new code, new template, new app settings and role assignments), run the script on top of it:
+
+```bash
+./deploy.sh --update
+```
+
+It asks nothing, shows the plan and goes ahead. The names come from `.deploy.env`. On a machine that has no `.deploy.env`, name the resource group and the script reads everything else from the last deployment there (the template parameters Azure keeps for the deployment named `edl-console`):
+
+```bash
+./deploy.sh --update --resource-group edl-console-rg
+```
+
+Plain `./deploy.sh` does the same lookup after you answer the resource group question, and offers what it finds as the defaults, so you can change an answer (the console source ranges, say) while updating.
+
+What an update does and does not touch:
+
+| Thing | On an update |
+|---|---|
+| Resource group, app registration, enterprise application, federated credential | Looked up first; used if there. The app registration keeps its redirect addresses and gets the app roles from `infra/app-roles.json`. |
+| Function App, identity, host storage, sign-in settings, app settings | Brought in line with the template. This is how an older deployment gets `EDL_STORAGE_RESOURCE_ID` and the identity's Reader role, which the policy editor needs. |
+| Console code | Deployed again from `app/`. |
+| Storage account and perimeter **this script created** | Brought in line with the template and your saved answers (same settings as before unless you changed an answer). |
+| Storage account or perimeter **you brought** | Used as they are. Network rules, anonymous access and perimeter rules are not changed, even if a saved answer says "create". Only a missing feed or ledger container is added, private. The console's own inbound rule is added to the perimeter profile, as on a first deployment. |
+| Feed blobs, ledger, audit records, saved policy, imported and ASN feeds | Never touched. Missing feed blobs are created empty by the console. |
+| App role assignments | Left alone (`--update` does not give anyone EDL.Admin unless your saved answers say so). |
+| Owner role on the storage account | Reported, never granted. |
+
+The script decides that it created a storage account or perimeter from the previous deployment's parameters (`createFeedStorage` or `createPerimeter` true, for the same name). If there is no previous deployment named `edl-console` in the resource group, an account that exists is treated as yours.
+
+### Feed blobs
+
+The console creates, empty, every feed blob that does not exist yet: the four fixed feeds (`temporary.txt`, `permanent.txt`, `isolationinbound.txt`, `isolationoutbound.txt`, or the names in the `EDL_BLOB_...` settings). It does so when the hourly and 5-minute timers run, when someone opens the health check (`/api/health`), and when a request adds to a feed whose blob is missing. A blob that exists is never replaced or emptied by this. So a new deployment needs no blobs uploaded, and a feed blob deleted by mistake comes back empty within five minutes. Its entries are not put back automatically: restore the deleted blob from the storage account's soft delete (7 days in an account `deploy.sh` created) if you need them.
+
+Because a missing blob is now created rather than refused, a mistyped `EDL_BLOB_...` setting no longer fails: it creates a blob under the mistyped name, which the firewall does not read. The health check lists what it created under `created`, and the Overview lists every feed blob with its name.
+
 ### Manual steps
 
-These assume the feed storage account, its two containers, the two empty feed blobs and (if you use one) the network security perimeter already exist in the resource group. To have the template create the storage account and perimeter here too, add `createFeedStorage=true createPerimeter=true feedReaderCidrs='["198.51.100.0/24"]'` to the deployment in step 3; the empty feed blobs still have to be uploaded.
+These assume the feed storage account, its two containers and (if you use one) the network security perimeter already exist in the resource group. To have the template create the storage account and perimeter here too, add `createFeedStorage=true createPerimeter=true feedReaderCidrs='["198.51.100.0/24"]'` to the deployment in step 3. The feed blobs need not exist: the console creates them, empty.
 
 Run the commands from the repository root.
 
@@ -311,7 +361,7 @@ USER_ID=$(az ad user show --id someone@example.edu --query id -o tsv)
 az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$SP_ID/appRoleAssignedTo" --body "{\"principalId\":\"$USER_ID\",\"resourceId\":\"$SP_ID\",\"appRoleId\":\"$ROLE_ID\"}"
 ```
 
-What each role may do is set in `app/access.json`. As shipped, `EDL.Operator` and `EDL.Admin` can both view, add to every feed, edit, purge, and manage imported and ASN feeds (the `sources` line). Only `EDL.Admin` can change the policy (the `policy` line). To reserve a feed, remove `EDL.Operator` from its line and redeploy the code. A feed or action missing from the file admits nobody. A line can also list sign-in names under `"users"` to admit individuals without a role.
+What each role may do is set in `app/access.json`. As shipped, `EDL.Operator` and `EDL.Admin` can both view, add to every feed, edit, purge, and manage imported and ASN feeds (the `sources` line). Changing the policy is not in this file: it takes the Azure role Owner on the feed storage account (see [Policy editor](#policy-editor)), which you assign in Azure, not here. The template gives the app's identity the Reader role on the storage account so it can check. To reserve a feed, remove `EDL.Operator` from its line and redeploy the code. A feed or action missing from the file admits nobody. A line can also list sign-in names under `"users"` to admit individuals without a role.
 
 #### 7. Test
 
@@ -319,11 +369,12 @@ What each role may do is set in `app/access.json`. As shipped, `EDL.Operator` an
 2. Open `https://edl-console.azurewebsites.net/api/health`. `"ok": true` means the managed identity can reach both containers. If it reports that storage refused the network path, see "Network path to storage" below.
 3. Submit one test indicator to the Temporary IOC feed with a 1 hour duration. The result dialog should show it applied; `temporary.txt` should contain it, and **IOC viewer** and **Request log** should show it.
 4. Remove it again in the IOC viewer, or let it expire.
-5. The **Overview** should list the feeds with their entry counts and show your own requests arriving under **Live requests**. With the `EDL.Admin` role, pointing at **Policy v1 active** should offer **Edit policy**.
+5. The **Overview** should list the feeds with their entry counts and show your own requests arriving under **Live requests**. Pointing at **Policy v1 active** should offer **Edit policy**; saving there should work if you hold the Owner role on the storage account and be refused with an explanation if you do not.
 
 ## Operating it
 
-- **Changing the rules:** use the [policy editor](#policy-editor) (needs `EDL.Admin`).
+- **Changing the rules:** use the [policy editor](#policy-editor) (needs the Azure role Owner on the feed storage account).
+- **Updating the deployment:** `./deploy.sh --update` (see [Update an existing deployment](#update-an-existing-deployment)).
 - **Changing feeds or access:** edit `app/policy.json` (which feeds exist) or `app/access.json` and repeat step 5. Once a policy has been saved from the console, changes to anything else in `app/policy.json` have no effect.
 - **Imported and ASN feeds:** a second timer runs every 5 minutes. It fetches imported lists whose interval has passed, rebuilds ASN feeds at their daily time, and stores the feed metrics.
 - **Expiry:** a timer in the Function App runs at minute 7 of every hour and removes entries past their duration. **Purge stale** does the same immediately. Permanent entries and lines added to a blob by hand are never removed by it.
@@ -344,7 +395,7 @@ If the health check still reports a network refusal, the alternative that stays 
 
 - **Trust in the platform sign-in.** The code identifies the user from the header App Service Authentication adds, and accepts it only for this tenant and this app registration. Do not turn authentication off on the Function App, and keep the access restrictions in place.
 - **Cross-site requests.** Changes are accepted only from the console page itself (same origin, JSON, a console-only header).
-- **Who can change the rules.** Anyone with the `EDL.Admin` role can change the policy in the console; every save is versioned and audited. Anyone who can deploy code to the Function App can change `policy.json` and `access.json`, and anyone who can write to the ledger container can replace the saved policy. Limit the role, Contributor rights on the resource group, and access to that container accordingly.
+- **Who can change the rules.** Only a signed-in user who holds the Azure role Owner on the feed storage account can change the policy in the console; the check is made by the server against Azure on every save, fails closed, and every save and refusal is versioned and audited. The app's identity holds Reader on the storage account to make that check, which lets it read the account's configuration and role assignments but not its blobs or keys. Anyone who can deploy code to the Function App can change `policy.json` and `access.json`, and anyone who can write to the ledger container can replace the saved policy. Limit the Owner role, Contributor rights on the resource group, and access to that container accordingly.
 - **Imported lists.** An imported feed is someone else's list. The console leaves out anything that touches the never-block policy unless you untick that, but it cannot judge the rest. Import only lists you would be willing to block on.
 - **Outbound fetching.** Anyone who may manage imported feeds can make the app fetch an address of their choosing. The app refuses its own machine and link-local addresses, and keeps only lines that are addresses, so the answer cannot be read back; private addresses on a virtual network the app is integrated with are reachable.
 - **Feed container.** When `deploy.sh` creates the storage account with reading without credentials switched on, anyone who can reach the account can read a feed blob by its URL; the perimeter's `AllowFeedReaders` rule is what limits that to your firewall and your own ranges. Keep the perimeter enforced, and do not put anything but feeds in that container.
@@ -375,14 +426,16 @@ To try the console without Azure:
 python3 dev_server.py
 ```
 
-It serves `http://localhost:8766` (or the port you pass) with a fixed test user who has `EDL.Admin`, a local folder (`.dev-store/`) in place of blob storage, and a loop every 20 seconds in place of the 5-minute timer. Set `EDL_DEV_ROLES=EDL.Operator` to see the console without the policy editor.
+It serves `http://localhost:8766` (or the port you pass) with a fixed test user who has `EDL.Admin` and is treated as an owner of the storage account, a local folder (`.dev-store/`) in place of blob storage, and a loop every 20 seconds in place of the 5-minute timer. Set `EDL_DEV_STORAGE_OWNER=0` to see the policy editor refuse to save, and `EDL_DEV_ROLES=EDL.Operator` to see the console as an operator. `EDL_DEV_STORAGE_OWNER` is only honoured by the local test server, never in Azure.
 
 ## Verification status
 
 - Verified locally: the test suite passes; the console was exercised in a browser against the local test server (add, Isolation with both lists, purge, viewer edit, request log); the Function App entry point loads and answers with the Azure Functions library.
 - Verified locally for the overview, feed aggregator, BGP ASN and policy editor: their tests pass; in a browser against the local test server, an imported feed, an ASN feed built from the real registry files, the overview figures and live request list, switching between Overview and Blocking, and saving a policy version that the request form and the server check then applied.
 - Verified without deploying: `infra/main.bicep` compiles, and an `az deployment group what-if` dry run of an earlier revision succeeded.
-- Verified without deploying: `deploy.sh` was run with `--dry-run` through each combination of answers, and the parameters it writes match the compiled template.
+- Verified without deploying: `deploy.sh` was run with `--dry-run` through each combination of answers, and the parameters it writes match the compiled template. The update path (`--update`, with and without `.deploy.env`, on a deployment the script made and on a storage account it did not make) and a first-time run were exercised under bash 3.2 against a stand-in `az` that answers from a script and changes nothing.
+- Verified locally for the owner rule and blob creation: the tests cover who may save (Owner direct, inherited, wrong role, wrong scope, lookup failure, missing setting) against a stand-in for Azure Resource Manager, and that missing feed blobs are created empty while existing ones are left alone.
+- Not yet verified in Azure for those: the role-assignment lookup as the managed identity (`$filter=assignedTo(...)` with the Reader role), including group membership and inherited assignments; reading an earlier deployment's parameters with the real CLI; and `az storage container-rm` on an existing account.
 - Not yet verified for the new parts: the 5-minute timer trigger, blob deletion and blob last-modified times through the managed identity, the caller address the platform passes (`X-Forwarded-For`), outbound fetching from the Function App, and the live view across several instances have only run against the local stand-ins.
 - Not yet verified: nothing has been deployed. `deploy.sh` has never run against a subscription, and the new storage account, perimeter and association in `infra/feed-storage.bicep` have only been compiled. The sign-in flow with a federated credential, the perimeter rule admitting the Function App, code deployment to Flex Consumption, and the access restrictions are untested until the setup steps are run.
 

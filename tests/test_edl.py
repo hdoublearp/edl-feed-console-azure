@@ -270,10 +270,20 @@ with tempfile.TemporaryDirectory() as d:
     check("state is served", json.loads(call("GET", "/api/state")[1])["feeds"].keys() == {"temp", "perm", "isolation"})
     check("health reports storage", json.loads(call("GET", "/api/health")[1])["ok"] is True)
 
+    # A feed blob that does not exist yet is created, by a request or by the health check and timers.
     os.environ["EDL_BLOB_TEMP"] = "missing.txt"
     status, out = call("POST", "/api/requests", body={**base, "entries": ["45.155.205.233"]})
-    check("missing feed blob fails without creating it", status == 502 and not (store / "missing.txt").exists())
-    check("failure is audited", json.loads(call("GET", "/api/log")[1])["records"][0]["outcome"] == "failed")
+    check("missing feed blob is created by the request", status == 200 and (store / "missing.txt").read_text() == "45.155.205.233\n")
+    os.environ["EDL_BLOB_TEMP"], os.environ["EDL_BLOB_PERM"] = "fresh-temp.txt", "fresh-perm.txt"
+    before = (store / "missing.txt").read_text()
+    health = json.loads(call("GET", "/api/health")[1])
+    check("health creates the missing feed blobs, empty", health["ok"] and set(health["created"]) >= {"fresh-temp.txt", "fresh-perm.txt"}
+          and (store / "fresh-temp.txt").read_text() == "" and (store / "fresh-perm.txt").read_text() == "")
+    check("existing blobs are left alone", (store / "missing.txt").read_text() == before
+          and json.loads(call("GET", "/api/health")[1])["created"] == [])
+    os.environ["EDL_BLOB_TEMP"] = "pruned.txt"
+    api.run_prune()
+    check("the timer creates a missing feed blob too", (store / "pruned.txt").read_text() == "")
 
 print("FAILED" if failures else "py: all passed")
 sys.exit(1 if failures else 0)

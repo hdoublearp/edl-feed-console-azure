@@ -14,7 +14,7 @@
       "User"
     ],
     "displayName": "EDL Admin",
-    "description": "Everything an operator can do, and edit the never-block policy; reserve feeds for this role in access.json.",
+    "description": "Everything an operator can do; reserve feeds for this role in access.json. Editing the never-block policy takes the Azure Owner role on the feed storage account instead.",
     "id": "eda0eb1c-97a6-4a45-b880-09639f77ba89",
     "isEnabled": true,
     "value": "EDL.Admin"

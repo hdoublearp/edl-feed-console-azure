@@ -367,7 +367,7 @@
     $('logBtn').disabled = !me.can.view;
     $('aggBtn').disabled = !me.can.view;
     // Whoever may change the policy gets the editor: on hovering the version pill, and from the policy card.
-    $('policyStatus').disabled = !me.can.policy;
+    $('policyStatus').disabled = false;     // without the right to edit, selecting it says why
     $('policyStatus').classList.toggle('status--edit', !!me.can.policy);
     $('polEditBtn').hidden = !me.can.policy;
     $('asnBtn').disabled = !me.can.view;
@@ -1261,7 +1261,7 @@
   async function openPolicyEditor() {
     const res = await api('/api/policy');
     if (!res.ok) { snack(res.data.message || 'Could not load the policy.'); return; }
-    if (!res.data.can_edit) { snack('Only an administrator can change the policy.'); return; }
+    if (!res.data.can_edit) { snack(res.data.why_not || 'Only an owner of the feed storage account can change the policy.'); return; }
     pe.orig = res.data.policy;
     pe.draft = copy(pe.orig);
     pe.history = res.data.history || [];

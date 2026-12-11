@@ -74,6 +74,7 @@ var deployContainer = 'deployments'
 // Built-in role definitions
 var roleBlobDataOwner = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var roleBlobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+var roleReader = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
 var roleMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 
 // ---------------------------------------------------------------- identity
@@ -143,6 +144,22 @@ resource ledgerWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleBlobDataContributor)
+  }
+  dependsOn: [
+    feedStorage
+  ]
+}
+
+// The identity may also read the account's settings, which lets it ask Azure whether the
+// signed-in user holds the Owner role on the account before a policy change is saved.
+// Reader gives no access to the blobs themselves.
+resource accountRead 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: feedAccount
+  name: guid(feedAccount.id, identity.id, roleReader)
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleReader)
   }
   dependsOn: [
     feedStorage
@@ -317,6 +334,7 @@ resource site 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'EDL_TENANT_ID', value: tenant().tenantId }
         { name: 'EDL_AUTH_CLIENT_ID', value: authClientId }
         { name: 'EDL_STORAGE_ACCOUNT', value: feedStorageAccount }
+        { name: 'EDL_STORAGE_RESOURCE_ID', value: feedAccount.id }
         { name: 'EDL_CONTAINER', value: feedContainer }
         { name: 'EDL_LEDGER_CONTAINER', value: ledgerContainer }
         { name: 'EDL_BLOB_TEMP', value: blobTemp }

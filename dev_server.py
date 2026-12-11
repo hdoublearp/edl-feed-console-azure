@@ -18,8 +18,9 @@ sys.path.insert(0, str(ROOT / "app"))
 store = ROOT / ".dev-store"
 os.environ.setdefault("EDL_LOCAL_DIR", str(store))
 os.environ.setdefault("EDL_DEV_USER", "dev.user@example.edu")
-os.environ.setdefault("EDL_DEV_ROLES", "EDL.Admin")      # EDL.Operator to see the console without the policy editor
+os.environ.setdefault("EDL_DEV_ROLES", "EDL.Admin")      # EDL.Operator to see the console as an operator
 os.environ.setdefault("EDL_SOURCES_ALLOW_LOCAL", "1")    # lets the aggregator import from this machine while testing
+os.environ.setdefault("EDL_DEV_STORAGE_OWNER", "1")   # stands in for the Azure Owner check on the storage account
 os.environ.setdefault("EDL_CONTAINER", "ioc")
 os.environ.setdefault("EDL_LEDGER_CONTAINER", "edl-ledger")
 os.environ.setdefault("EDL_BLOB_TEMP", "temporary.txt")

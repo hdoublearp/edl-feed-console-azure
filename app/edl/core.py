@@ -264,22 +264,46 @@ def get_store():
 
 
 def update_blob(store, container, name, fn, content_type, must_exist):
-    """Read-modify-write guarded by the blob ETag, so concurrent runs never lose entries."""
+    """Read-modify-write guarded by the blob ETag, so concurrent runs never lose entries.
+
+    A blob that does not exist is treated as empty and created by the first write.
+    must_exist marks the feeds that used to have to be created by hand (Temporary and
+    Permanent): those are now created here, empty if need be, so that the firewall gets
+    a list from the moment the feed is first used."""
     for _ in range(8):
         text, etag = store.read(container, name)
-        if text is None:
-            if must_exist:
-                raise RuntimeError(f"Blob {container}/{name} does not exist; refusing to create a feed.")
+        missing = text is None
+        if missing:
             text = ""
         new_text, result = fn(text)
-        if new_text == text:
+        if new_text == text and not (missing and must_exist):
             return result
         try:
             store.write(container, name, new_text, etag, content_type)
+            if missing:
+                log.info("Created %s/%s.", container, name)
             return result
         except Conflict:
             continue
     raise RuntimeError(f"Could not update {container}/{name}: too many concurrent writers.")
+
+
+def ensure_feed_blobs(store, policy):
+    """Create, empty, every feed blob that does not exist yet. Existing blobs are never
+    touched. Returns the names created. Called by the timers and the health check, so a
+    fresh deployment serves empty lists before anyone has made a request."""
+    created = []
+    for feed in policy.data["feeds"]:
+        for target in [t["id"] for t in feed.get("targets", [])] or [None]:
+            container, name = feed_location(feed["id"], target)
+            if store.read(container, name)[0] is None:
+                try:
+                    store.write(container, name, "", None, "text/plain; charset=utf-8")
+                except Conflict:      # another instance created it in the meantime
+                    continue
+                log.info("Created empty feed blob %s/%s.", container, name)
+                created.append(name)
+    return created
 
 
 update_file = update_blob     # the name the modules shared with the local edition use

@@ -10,7 +10,7 @@ Users sign in with their organization's Microsoft account. The console validates
 |---|---|---|---|
 | Temporary IOC | `temporary.txt` | Chosen duration, 1 hour to 90 days | |
 | Permanent IOC | `permanent.txt` | Never | Needs a confirmation tick. |
-| Isolation | `isolationinbound.txt`, `isolationoutbound.txt` | Chosen duration | Each request must tick Inbound, Outbound or both. The organization's own ranges are allowed here and in no other feed. |
+| Isolation | `isolationinbound.txt`, `isolationoutbound.txt` | Chosen duration, or permanent | Each request must tick Inbound, Outbound or both. The organization's own ranges are allowed here and in no other feed. Choosing **Permanent** as the duration keeps the entry until someone removes it, and asks for a confirmation tick. |
 
 The never-block list (RFC 1918, RFC 6598, the organization's own ranges, public DNS resolvers, 0.0.0.0 and other special ranges) ships in `app/policy.json` and can be changed in the console's [policy editor](#policy-editor). A request containing any protected or malformed entry is refused as a whole.
 
@@ -44,7 +44,7 @@ The header has a button for each part of the console.
 | Button | What it opens |
 |---|---|
 | **Overview** | The main page: figures for every feed, a live view of requests, who is using the console, and facts about the app. |
-| **Blocking** | The request form: choose a feed and duration, enter indicators and a reason, review and submit. |
+| **Blocking** | The request form: choose a feed and duration, enter indicators and a reason, review and submit. Isolation's duration list ends with **Permanent**. |
 | **IOC viewer** | A table for each feed, editable. |
 | **Feed aggregator** | Lists published elsewhere that the console imports and keeps up to date. |
 | **BGP ASN** | Feeds built from the address blocks registered to an AS number. |
@@ -434,6 +434,7 @@ It serves `http://localhost:8766` (or the port you pass) with a fixed test user 
 - Verified locally for the overview, feed aggregator, BGP ASN and policy editor: their tests pass; in a browser against the local test server, an imported feed, an ASN feed built from the real registry files, the overview figures and live request list, switching between Overview and Blocking, and saving a policy version that the request form and the server check then applied.
 - Verified without deploying: `infra/main.bicep` compiles, and an `az deployment group what-if` dry run of an earlier revision succeeded.
 - Verified without deploying: `deploy.sh` was run with `--dry-run` through each combination of answers, and the parameters it writes match the compiled template. The update path (`--update`, with and without `.deploy.env`, on a deployment the script made and on a storage account it did not make) and a first-time run were exercised under bash 3.2 against a stand-in `az` that answers from a script and changes nothing.
+- Permanent option on Isolation: the tests cover it (accepted with `ttl_hours: null`, refused when the duration is left out, refused for Temporary). The form change is the same code as the local edition, where it was exercised in a browser; it was not opened in a browser in this edition.
 - Verified locally for the owner rule and blob creation: the tests cover who may save (Owner direct, inherited, wrong role, wrong scope, lookup failure, missing setting) against a stand-in for Azure Resource Manager, and that missing feed blobs are created empty while existing ones are left alone.
 - Not yet verified in Azure for those: the role-assignment lookup as the managed identity (`$filter=assignedTo(...)` with the Reader role), including group membership and inherited assignments; reading an earlier deployment's parameters with the real CLI; and `az storage container-rm` on an existing account.
 - Not yet verified for the new parts: the 5-minute timer trigger, blob deletion and blob last-modified times through the managed identity, the caller address the platform passes (`X-Forwarded-For`), outbound fetching from the Function App, and the live view across several instances have only run against the local stand-ins.

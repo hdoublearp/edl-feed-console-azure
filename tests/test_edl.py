@@ -165,6 +165,9 @@ with tempfile.TemporaryDirectory() as d:
     check("organization IP refused on temp", run("check", tmp, "alice", {**base, "entries": ["198.51.100.20"]}) == "proceed=false")
     check("organization IP accepted on isolation", run("check", tmp, "alice", {**iso, "entries": ["198.51.100.20"]}) == "proceed=true")
     check("private IP refused on isolation", run("check", tmp, "alice", {**iso, "entries": ["10.1.2.3"]}) == "proceed=false")
+    check("isolation can be permanent", run("check", tmp, "alice", {**iso, "ttl_hours": None, "entries": ["45.155.1.7"]}) == "proceed=true")
+    check("isolation without a duration is refused", run("check", tmp, "alice", {k: v for k, v in {**iso, "entries": ["45.155.1.7"]}.items() if k != "ttl_hours"}) == "proceed=false")
+    check("temporary cannot be permanent", run("check", tmp, "alice", {**base, "ttl_hours": None, "entries": ["45.155.1.7"]}) == "proceed=false")
     check("isolation needs a direction",
           run("check", tmp, "alice", {**iso, "directions": [], "entries": ["198.51.100.20"]}) == "proceed=false"
           and run("check", tmp, "alice", {k: v for k, v in iso.items() if k != "directions"} | {"entries": ["198.51.100.20"]}) == "proceed=false")

@@ -36,9 +36,29 @@ PREFIX_RE = re.compile(r"0|[1-9]\d{0,2}")
 
 # --------------------------------------------------------------------------- validation
 
+_shipped_options = None
+
+
+def inherit_feed_options(data):
+    """A policy saved from the policy editor keeps the feeds as they were when it was
+    saved. Options added to the shipped policy later (permanent_option) are taken from
+    there for feeds that do not say."""
+    global _shipped_options
+    if _shipped_options is None:
+        try:
+            shipped = json.loads(POLICY_PATH.read_text())
+            _shipped_options = {f["id"]: f.get("permanent_option") for f in shipped["feeds"]}
+        except Exception:
+            _shipped_options = {}
+    for feed in data.get("feeds", []):
+        if "permanent_option" not in feed and _shipped_options.get(feed.get("id")):
+            feed["permanent_option"] = True
+
+
 class Policy:
     def __init__(self, data):
         self.data = data
+        inherit_feed_options(data)
         self.protected = [(ipaddress.ip_network(p["cidr"]), p["label"]) for p in data["protected"]]
         self.feeds = {f["id"]: f for f in data["feeds"]}
         # Per feed: protected ranges that do not apply to it (e.g. the organization's own ranges for isolation).
@@ -412,7 +432,10 @@ def parse_request(req, policy):
         return parse_edit(req, feed, policy)
     ttl = req.get("ttl_hours")
     if feed["ttl"]:
-        if isinstance(ttl, bool) or not isinstance(ttl, int) or ttl not in policy.ttls:
+        # An expiring feed can offer "permanent" as one more duration (Isolation does):
+        # the request then says so with an explicit null, and the entry never expires.
+        permanent = feed.get("permanent_option") and "ttl_hours" in req and ttl is None
+        if not permanent and (isinstance(ttl, bool) or not isinstance(ttl, int) or ttl not in policy.ttls):
             raise Rejected("rejected", "Block duration is not one of the allowed values.")
     else:
         ttl = None

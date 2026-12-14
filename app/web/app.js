@@ -179,7 +179,7 @@
     if (state.accepted.length > policy.max_entries) out.push('At most ' + policy.max_entries + ' entries per request');
     if (!reason) out.push('Give a reason');
     if (reason.length > policy.max_reason_length) out.push('Reason is too long');
-    if (!currentFeed().ttl && !$('permConfirm').checked) out.push('Confirm the permanent block');
+    if (isPermanent() && !$('permConfirm').checked) out.push('Confirm the permanent block');
     const targets = currentFeed().targets || [];
     if (targets.length && !chosenTargets().length) out.push('Choose ' + targets.map((t) => t.label).join(' or '));
     return out;
@@ -195,14 +195,32 @@
     $('reasonCount').classList.toggle('is-over', len > policy.max_reason_length);
   }
 
+  // A request is permanent on a feed that never expires, or when "Permanent" is the chosen duration.
+  const isPermanent = () => !currentFeed().ttl || $('ttl').value === 'permanent';
+
+  function ttlOptions(feed) {
+    const out = policy.ttl_hours.map((t) => ({ value: String(t.hours), label: t.label }));
+    if (feed.ttl && feed.permanent_option) out.push({ value: 'permanent', label: 'Permanent', hint: 'Stays until someone removes it' });
+    return out;
+  }
+
+  function onTtlChange() {
+    const permanent = isPermanent();
+    $('permConfirmRow').hidden = !permanent;
+    if (!permanent) $('permConfirm').checked = false;
+    $('feedTag').classList.toggle('is-perm', permanent);
+    updateSubmit();
+  }
+
   function onFeedChange() {
     const feed = currentFeed();
     $('ttlField').classList.toggle('is-disabled', !feed.ttl);
-    $('permConfirmRow').hidden = feed.ttl;
-    if (feed.ttl) $('permConfirm').checked = false;
+    // The durations on offer depend on the feed: one that allows it also lists "Permanent".
+    const durations = ttlOptions(feed), chosen = $('ttl').value;
+    enhanceSelect($('ttl'), durations).choose(durations.some((o) => o.value === chosen) ? chosen : policy.default_ttl_hours);
     renderTargets(feed);
     $('feedTag').textContent = feed.id.toUpperCase();
-    $('feedTag').classList.toggle('is-perm', !feed.ttl);
+    onTtlChange();
     $('feedTag').classList.toggle('is-isolation', (feed.exempt || []).length > 0);
     markExempt(feed);
     runValidation();
@@ -242,7 +260,7 @@
     const req = {
       v: 1,
       feed: feed.id,
-      ttl_hours: feed.ttl ? Number($('ttl').value) : null,
+      ttl_hours: isPermanent() ? null : Number($('ttl').value),
       category: $('category').value,
       source: $('source').value,
       ticket: $('ticket').value.trim(),
@@ -252,7 +270,7 @@
     const targets = feed.targets || [];
     if (targets.length) req.directions = chosenTargets();
     const targetLabels = targets.filter((t) => (req.directions || []).includes(t.id)).map((t) => t.label);
-    const ttlLabel = feed.ttl ? policy.ttl_hours.find((t) => t.hours === req.ttl_hours).label : 'Permanent';
+    const ttlLabel = req.ttl_hours == null ? 'Permanent' : policy.ttl_hours.find((t) => t.hours === req.ttl_hours).label;
     const n = req.entries.length;
     const title = feed.label + ' · ' + n + (n === 1 ? ' entry' : ' entries') + ' · ' + ttlLabel;
     return { req, title, ttlLabel, feed, targetLabels };
@@ -1311,6 +1329,7 @@
     }
 
     $('feed').addEventListener('change', onFeedChange);
+    $('ttl').addEventListener('change', onTtlChange);
     $('ips').addEventListener('input', runValidation);
     $('reason').addEventListener('input', updateSubmit);
     $('permConfirm').addEventListener('change', updateSubmit);

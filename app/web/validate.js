@@ -94,11 +94,19 @@
     const canon = (c) => { const n = parseNet(String(c).toLowerCase()); return n ? n.v + ':' + n.addr + '/' + n.prefix : c; };
     protectedNets.forEach((p) => { p.key = canon(p.cidr); });
     const exemptByFeed = {};
-    (policy.feeds || []).forEach((f) => { exemptByFeed[f.id] = new Set((f.exempt || []).map(canon)); });
+    const overrideByFeed = {};
+    (policy.feeds || []).forEach((f) => {
+      exemptByFeed[f.id] = new Set((f.exempt || []).map(canon));
+      overrideByFeed[f.id] = new Set((f.override || []).map(canon));
+    });
 
     // feedId selects which protected ranges do not apply (e.g. the organization's own ranges for isolation).
-    function validate(raw, feedId) {
+    // override: the request asks for its one-time exception, so the ranges the feed lists
+    // under `override` do not apply either. The result names the range that was overridden.
+    function validate(raw, feedId, override) {
       const exempt = exemptByFeed[feedId] || new Set();
+      const over = override ? overrideByFeed[feedId] || new Set() : new Set();
+      let used = null;
       const s = String(raw).trim().toLowerCase();
       const fail = (code, message) => ({ ok: false, input: raw, code, message });
       if (!s || s.length > 64 || !/^[0-9a-f.:/]+$/.test(s)) return fail('syntax', 'Not an IP address or CIDR');
@@ -115,11 +123,14 @@
       if (net.prefix < min) return fail('too_broad', 'Range too broad; /' + min + ' is the widest allowed');
       for (const p of protectedNets) {
         if (exempt.has(p.key)) continue;
+        if (over.has(p.key)) { if (!used && overlaps(net, p.net)) used = p; continue; }
         // match names the policy entry that was hit, so the page can point at it.
         if (overlaps(net, p.net)) return Object.assign(fail('protected', 'Protected: ' + p.label), { match: p.cidr });
       }
       const base = net.v === 6 ? formatV6(net.addr) : formatV4(net.addr);
-      return { ok: true, input: raw, value: net.prefix === net.bits ? base : base + '/' + net.prefix };
+      const out = { ok: true, input: raw, value: net.prefix === net.bits ? base : base + '/' + net.prefix };
+      if (used) { out.overridden = used.cidr; out.overriddenLabel = used.label; }
+      return out;
     }
 
     return { validate };

@@ -192,11 +192,31 @@ with tempfile.TemporaryDirectory() as d:
     _iso["targets"] = [t for t in _iso["targets"] if not t.get("optional")]
     _iso["exempt"] = _iso["exempt"][:1]
     del _iso["permanent_option"]
+    del _iso["override"]
     _got = core.Policy(_old).data["feeds"]
     check("an older saved policy gains the new feed and option",
           [f["id"] for f in _got] == ["temp", "perm", "isolation", "perimeter"] and _got[3]["exempt"] == _iso["exempt"] and _got[3]["ttl"] is False
-          and [t["id"] for t in _got[2]["targets"]] == ["inbound", "outbound", "appexception"] and _got[2]["permanent_option"] is True)
+          and [t["id"] for t in _got[2]["targets"]] == ["inbound", "outbound", "appexception"] and _got[2]["permanent_option"] is True
+          and _got[2]["override"] == ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"])
     check("and is left alone when loaded again", core.Policy(_old).data["feeds"] == _got)
+
+    # The checker and the one-time override list.
+    def _with_override(ranges, exempt=None):
+        sent = json.loads(json.dumps(shipped))
+        for f in sent["feeds"]:
+            if f["id"] == "isolation":
+                f["override"] = ranges
+                if exempt is not None:
+                    f["exempt"] = exempt
+        try:
+            return {f["id"]: f.get("override") for f in policy_edit.check(sent, shipped)["feeds"]}
+        except policy_edit.PolicyError as e:
+            return str(e)
+    check("policy: the override list is kept for every feed, even empty",
+          _with_override(["192.168.0.0/16"]) == {"temp": [], "perm": [], "perimeter": [], "isolation": ["192.168.0.0/16"]}
+          and _with_override([])["isolation"] == [])
+    check("policy: an overridable range must be on the never-block list", "not on the never-block list" in _with_override(["45.0.0.0/24"]))
+    check("policy: a range cannot be both allowed and overridable", "cannot also need an override" in _with_override(["10.0.0.0/8"], exempt=["10.0.0.0/8"]))
 
     def edited(**changes):
         p = copy.deepcopy(shipped)

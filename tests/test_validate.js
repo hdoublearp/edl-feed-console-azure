@@ -6,8 +6,8 @@ const policy = JSON.parse(fs.readFileSync(path.join(__dirname, '../app/policy.js
 const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'vectors.json'), 'utf8'));
 const v = createValidator(policy);
 let fail = 0;
-for (const [input, want, feed] of vectors) {
-  const r = v.validate(input, feed);
+for (const [input, want, feed, override] of vectors) {
+  const r = v.validate(input, feed, override);
   const got = r.ok ? r.value : r.code;
   if (got !== want) { fail++; console.log(`FAIL ${JSON.stringify(input)}: want ${want}, got ${got}`); }
 }

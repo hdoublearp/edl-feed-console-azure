@@ -14,6 +14,7 @@
      "exempt": ["198.51.100.0/24", "203.0.113.0/24"]},
     {"id": "isolation", "label": "Isolation", "hint": "Organization hosts allowed; inbound, outbound or both; expires or permanent", "ttl": true, "permanent_option": true,
      "exempt": ["198.51.100.0/24", "203.0.113.0/24"],
+     "override": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
      "targets": [{"id": "inbound", "label": "Inbound"}, {"id": "outbound", "label": "Outbound"},
                   {"id": "appexception", "label": "Allow basic services", "optional": true,
                    "help": "Also lists these addresses in appexception.txt, with the same expiry. A firewall rule can use that list to keep basic services reachable while the host is isolated; what is allowed is decided on the firewall. This is placeholder text: change it in the policy editor, on the Options tab."}]}

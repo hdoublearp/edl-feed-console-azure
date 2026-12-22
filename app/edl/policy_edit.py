@@ -142,6 +142,21 @@ def check(new, current):
             feed["exempt"] = clean
         else:
             feed.pop("exempt", None)
+        # Ranges one request may override in this feed. The key is always kept, even empty,
+        # so that an emptied list is not filled in again from the shipped policy.
+        over = s.get("override") or []
+        if not isinstance(over, list):
+            raise PolicyError(f"The overridable ranges of the {f['id']} feed must be a list of ranges.")
+        feed["override"] = []
+        for e in over:
+            c = canonical(e, f"An overridable range of the {f['id']} feed")
+            if c not in seen:
+                raise PolicyError(f"{c} can be overridden in the {feed['label']} feed but is not on the never-block list. "
+                                  "It must match a never-block range exactly.")
+            if c in clean:
+                raise PolicyError(f"{c} is already allowed in the {feed['label']} feed; it cannot also need an override.")
+            if c not in feed["override"]:
+                feed["override"].append(c)
         if f.get("targets"):
             # Which lists a feed has cannot change. An optional one is a checkbox on the
             # request form; its name and the help text beside it can.

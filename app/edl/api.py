@@ -119,7 +119,7 @@ def allowed(principal, key):
 def permissions(principal, policy):
     # "sources": imported and ASN feeds. The policy editor is not an access.json key:
     # it goes to whoever owns the feed storage account (see can_edit_policy).
-    keys = ["view", "purge", "sources"] + [f["id"] for f in policy.data["feeds"]]
+    keys = ["view", "purge", "sources", "override"] + [f["id"] for f in policy.data["feeds"]]
     return {**{k: allowed(principal, k) for k in keys}, "policy": can_edit_policy(principal)[0]}
 
 
@@ -258,6 +258,8 @@ def submit(store, policy, principal, body):
         if not allowed(principal, key):
             what = "purge stale entries" if key == "purge" else f"change the {req['feed']['label']} feed"
             raise core.Rejected("denied", f"{principal.user} is not authorized to {what}. Nothing was changed.")
+        if req.get("overridden") and not allowed(principal, "override"):
+            raise core.Rejected("denied", f"{principal.user} is not authorized to override the never-block policy. Nothing was changed.")
     except core.Rejected as r:
         audit(store, rid, now, principal, action, feed_id, r.label, r.message, request=shown)
         raise HttpError(403 if r.label == "denied" else 422, r.label, r.message)

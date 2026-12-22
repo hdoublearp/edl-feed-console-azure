@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as d:
     (store / "perm.txt").write_text("")
     access = tmp / "access.json"
     BOTH = {"roles": ["EDL.Operator", "EDL.Admin"]}
-    ACCESS = {"view": BOTH, "temp": BOTH, "perm": {"roles": ["EDL.Admin"]}, "perimeter": BOTH, "isolation": BOTH, "purge": BOTH}
+    ACCESS = {"view": BOTH, "temp": BOTH, "perm": {"roles": ["EDL.Admin"]}, "perimeter": BOTH, "isolation": BOTH, "purge": BOTH, "override": BOTH}
     access.write_text(json.dumps(ACCESS))
     edl.ACCESS_PATH = access
     base = {"v": 1, "feed": "temp", "ttl_hours": 24, "category": "c2", "source": "siem", "ticket": "", "reason": "test"}
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as d:
     me = json.loads(out)
     check("me reports user and permissions", status == 200 and me["user"] == "alice@example.edu"
           and me["can"] == {"view": True, "purge": True, "temp": True, "perm": False, "perimeter": True, "isolation": True,
-                          "sources": False, "policy": False})
+                          "sources": False, "override": True, "policy": False})
     check("page is served to a signed-in user", call("GET", "/")[0] == 200 and b"EDL" in call("GET", "/")[1])
     check("policy is served", json.loads(call("GET", "/policy.json")[1])["feeds"][0]["id"] == "temp")
     check("unknown path is 404", call("GET", "/access.json")[0] == 404 and call("GET", "/../access.json")[0] == 404)
@@ -274,6 +274,29 @@ with tempfile.TemporaryDirectory() as d:
     check("health reports storage", json.loads(call("GET", "/api/health")[1])["ok"] is True)
 
     # A feed blob that does not exist yet is created, by a request or by the health check and timers.
+
+    # One-time policy override: private ranges into Isolation, only when the request asks for it.
+    ovr = {**iso, "entries": ["10.20.30.40", "45.155.99.1"]}
+    check("private address refused on isolation without the override", run("check", tmp, "alice", ovr) == "proceed=false")
+    check("and accepted with it", run("check", tmp, "alice", {**ovr, "override": True}) == "proceed=true")
+    check("override refused where the policy offers none",
+          run("check", tmp, "alice", {**base, "override": True, "entries": ["10.20.30.40"]}) == "proceed=false")
+    check("override does not reach other never-block ranges",
+          run("check", tmp, "alice", {**iso, "override": True, "entries": ["8.8.8.8"]}) == "proceed=false")
+    check("override refused when no entry needs it",
+          run("check", tmp, "alice", {**iso, "override": True, "entries": ["45.155.99.1"]}) == "proceed=false")
+    check("override must be true or false", run("check", tmp, "alice", {**ovr, "override": "yes"}) == "proceed=false")
+    access.write_text(json.dumps({**ACCESS, "override": {"roles": ["EDL.Admin"]}}))
+    check("the override has its own permission",
+          run("apply", tmp, "alice", {**ovr, "override": True}) == 403 and "10.20.30.40" not in blob("isolationinbound.txt")
+          and run("check", tmp, "alice", {**iso, "entries": ["45.155.99.1"]}) == "proceed=true")
+    access.write_text(json.dumps(ACCESS))
+    run("apply", tmp, "alice", {**ovr, "override": True})
+    _led = {e["ip"]: e for e in json.loads(ledger_path.read_text())["entries"] if e["ip"] in ovr["entries"]}
+    check("the ledger marks only the entry that needed the override",
+          _led["10.20.30.40"].get("override") is True and "override" not in _led["45.155.99.1"] and "10.20.30.40" in blob("isolationinbound.txt"))
+    run("apply", tmp, "alice", None, body=edit("isolation", remove=ovr["entries"]))
+    check("an overridden entry is removed like any other", "10.20.30.40" not in blob("isolationinbound.txt"))
 
     # Perimeter: a permanent feed of its own, where the organization's ranges are allowed.
     # Isolation's optional list ("Allow basic services"): the same entries, same expiry, in appexception.txt.

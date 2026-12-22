@@ -121,5 +121,15 @@
   ["127.0.0.1", "protected", "isolation"],
   ["45.155.205.233", "45.155.205.233", "isolation"],
   ["198.51.100.20", "protected", "temp"],
-  ["203.0.113.4", "protected", "perm"]
+  ["203.0.113.4", "protected", "perm"],
+ ["10.1.2.3", "10.1.2.3", "isolation", true],
+ ["192.168.1.0/24", "192.168.1.0/24", "isolation", true],
+ ["172.16.5.9", "172.16.5.9", "isolation", true],
+ ["10.1.2.3", "protected", "isolation", false],
+ ["10.1.2.3", "protected", "temp", true],
+ ["10.1.2.3", "protected", "perimeter", true],
+ ["8.8.8.8", "protected", "isolation", true],
+ ["127.0.0.1", "protected", "isolation", true],
+ ["100.64.0.1", "protected", "isolation", true],
+ ["10.0.0.0/8", "too_broad", "isolation", true]
 ]

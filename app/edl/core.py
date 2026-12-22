@@ -42,8 +42,8 @@ _shipped_feeds = None
 def inherit_feed_options(data):
     """A policy saved from the policy editor keeps the feeds as they were when it was
     saved. What the shipped policy gained later is taken from there: `permanent_option`
-    for feeds that do not say, optional targets a feed lacks, and whole feeds that are
-    missing. A new feed's exemptions are copied from the saved feed that had the same
+    and `override` for feeds that do not say, optional targets a feed lacks, and whole
+    feeds that are missing. A new feed's exemptions are copied from the saved feed that had the same
     exemptions in the shipped policy (Perimeter follows Isolation), and never name a
     range that is not on this policy's never-block list."""
     global _shipped_feeds
@@ -73,6 +73,8 @@ def inherit_feed_options(data):
             continue
         if "permanent_option" not in feed and shipped.get("permanent_option"):
             feed["permanent_option"] = True
+        if "override" not in feed and shipped.get("override"):      # saved policies keep the key, even empty
+            feed["override"] = [c for c in shipped["override"] if c in listed]
         if isinstance(feed.get("targets"), list):
             have = {t.get("id") for t in feed["targets"] if isinstance(t, dict)}
             feed["targets"] += [dict(t) for t in shipped.get("targets", []) if t.get("optional") and t["id"] not in have]
@@ -86,6 +88,8 @@ class Policy:
         self.feeds = {f["id"]: f for f in data["feeds"]}
         # Per feed: protected ranges that do not apply to it (e.g. the organization's own ranges for isolation).
         self.exempt = {f["id"]: {ipaddress.ip_network(c) for c in f.get("exempt", [])} for f in data["feeds"]}
+        # Per feed: protected ranges one request may override, when it says so (Isolation: private ranges).
+        self.override = {f["id"]: {ipaddress.ip_network(c) for c in f.get("override", [])} for f in data["feeds"]}
         self.ttls = {t["hours"]: t["label"] for t in data["ttl_hours"]}
 
     _cached = (0.0, None)
@@ -118,9 +122,13 @@ class Policy:
     def forget(cls):
         cls._cached = (0.0, None)
 
-    def validate(self, raw, feed_id=None):
-        """Return (True, canonical_value) or (False, code, message)."""
+    def validate(self, raw, feed_id=None, override=False):
+        """Return (True, canonical_value) or (False, code, message). With `override`, the
+        ranges the feed lists under `override` do not apply either: a one-time exception
+        that a request has to ask for."""
         exempt = self.exempt.get(feed_id, ())
+        if override:
+            exempt = set(exempt) | self.override.get(feed_id, set())
         if not isinstance(raw, str):
             return (False, "syntax", "Not an IP address or CIDR")
         s = raw.strip().lower()
@@ -488,9 +496,23 @@ def parse_request(req, policy):
     if not isinstance(entries, list) or not 1 <= len(entries) <= limit:
         raise Rejected("rejected", f"A request must carry between 1 and {limit} entries.")
 
-    values, errors = [], []
+    # A one-time policy override: the request asks for it, the feed's policy names the
+    # never-block ranges it covers, and it is used only for entries that need it.
+    override = req.get("override", False)
+    if not isinstance(override, bool):
+        raise Rejected("rejected", "Field `override` must be true or false.")
+    if override and not feed.get("override"):
+        raise Rejected("rejected", "The policy allows no override in this feed.")
+
+    values, errors, overridden = [], [], []
     for e in entries:
         res = policy.validate(e, feed["id"])
+        if not res[0] and res[1] == "protected" and override:
+            again = policy.validate(e, feed["id"], override=True)
+            if again[0]:
+                res = again
+                if again[1] not in overridden:
+                    overridden.append(again[1])
         if res[0]:
             if res[1] not in values:
                 values.append(res[1])
@@ -501,6 +523,8 @@ def parse_request(req, policy):
         raise Rejected("rejected",
                        "Nothing was written. These entries violate the never-block policy or are malformed:\n\n"
                        + "\n".join(errors))
+    if override and not overridden:
+        raise Rejected("rejected", "The policy override was ticked, but no entry needs it. Untick it and submit again.")
     allowed = [t["id"] for t in feed.get("targets", [])]
     directions = req.get("directions", [])
     if (not isinstance(directions, list) or any(not isinstance(d, str) for d in directions)
@@ -514,6 +538,7 @@ def parse_request(req, policy):
     return {
         "action": "add", "feed": feed, "ttl_hours": ttl, "values": values,
         "directions": [t for t in allowed if t in directions],
+        "overridden": overridden,
         "reason": text("reason", policy.data["max_reason_length"], required=True),
         "ticket": text("ticket", 60),
         "category": choice("category", policy.data["categories"]),
@@ -586,11 +611,14 @@ def apply_add(store, policy, rid, user, req):
                 "request": rid, "reason": req["reason"], "ticket": req["ticket"],
                 "category": req["category"], "source": req["source"],
                 **({"directions": req["directions"]} if feed.get("targets") else {}),
+                **({"override": True} if v in req.get("overridden", ()) else {}),
             })
     update_ledger(store, record)
 
     summary = {"action": "add", "feed": feed["id"], "entries": values,
                "expires_at": expires.isoformat() if expires else None}
+    if req.get("overridden"):
+        summary["overridden"] = req["overridden"]
     if feed.get("targets"):
         sync_targets(store, feed, values)
         summary["listed_in"] = [t["label"] for t in feed["targets"] if t["id"] in req["directions"]]
@@ -686,7 +714,7 @@ def build_state(store, policy):
             e = latest.get((f["id"], ip), {})
             rows.append({"ip": ip, "reason": e.get("reason", ""), "added_by": e.get("added_by", ""),
                          "added_at": e.get("added_at"), "expires_at": e.get("expires_at"),
-                         "request": e.get("request") or e.get("issue"), "tracked": bool(e),
+                         "request": e.get("request") or e.get("issue"), "tracked": bool(e), **({"override": True} if e.get("override") else {}),
                          **({"directions": [t for t in members if ip in members[t]]} if members else {})})
         feeds[f["id"]] = rows
     return {"version": 1, "generated_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),

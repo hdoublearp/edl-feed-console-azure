@@ -245,6 +245,36 @@ code { color: var(--primary); font-size: .92em; }
 .targets legend { padding: 0 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .targets__opts { display: flex; flex-wrap: wrap; gap: 10px 28px; }
 .targets .helper { margin-top: 10px; }
+
+/* ---------- One-time policy override ---------- */
+.override { position: relative; margin-top: 16px; border: 1px dashed rgba(var(--warn-rgb), .65); border-radius: 10px; overflow: hidden; animation: override-in .4s cubic-bezier(.2, .9, .3, 1.2) both; }
+.override[hidden] { display: none; }
+.override .check { margin: 0; border: 0; border-radius: 0; background: rgba(var(--warn-rgb), .06); }
+.override .check strong { color: var(--warn); }
+.check--override .check__box { border-color: var(--warn); }
+.check--override input:checked + .check__box { background: var(--warn); }
+.check--override input:checked + .check__box::after { border-color: #1a1200; }
+.override__armed { margin: 0; padding: 0 14px 12px 44px; font-size: 12.5px; color: var(--warn); background: rgba(var(--warn-rgb), .06); }
+.override::before, .override::after { content: ""; position: absolute; left: 0; right: 0; height: 5px; background: repeating-linear-gradient(-45deg, var(--warn) 0 9px, #15110a 9px 18px); background-size: 25.46px 100%; opacity: 0; transition: opacity .2s ease; pointer-events: none; }
+.override::before { top: 0; }
+.override::after { bottom: 0; animation-direction: reverse; }
+.override.is-armed { border-style: solid; border-color: var(--warn); padding: 5px 0; animation: override-glow 1.6s ease-in-out infinite; }
+.override.is-armed::before, .override.is-armed::after { opacity: 1; animation-name: hazard; animation-duration: .7s; animation-timing-function: linear; animation-iteration-count: infinite; }
+.override.is-armed .check__box { animation: override-pop .35s cubic-bezier(.2, .9, .3, 1.6); }
+@keyframes override-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes hazard { to { background-position: 25.46px 0; } }
+@keyframes override-glow { 0%, 100% { box-shadow: 0 0 0 1px rgba(var(--warn-rgb), .45), 0 0 16px rgba(var(--warn-rgb), .25); } 50% { box-shadow: 0 0 0 1px rgba(var(--warn-rgb), .9), 0 0 32px rgba(var(--warn-rgb), .55); } }
+@keyframes override-pop { 0% { transform: scale(.6) rotate(-12deg); } 100% { transform: none; } }
+.result--over svg { fill: var(--warn); }
+.result--over .result__ip, .result--over .result__msg { color: var(--warn); }
+.result--over { animation: over-row .5s ease both; }
+@keyframes over-row { from { background: rgba(var(--warn-rgb), .28); } to { background: transparent; } }
+.chip--over { border-style: dashed; border-color: rgba(var(--warn-rgb), .7); }
+.chip--armed { color: var(--warn); border-style: solid; border-color: var(--warn); background: rgba(var(--warn-rgb), .14); animation: chip-armed 1.2s ease-in-out infinite; }
+@keyframes chip-armed { 50% { box-shadow: 0 0 0 1px rgba(var(--warn-rgb), .5), 0 0 14px 2px rgba(var(--warn-rgb), .5); } }
+#reviewBtn.is-override:not(:disabled) { background: var(--warn); border-color: var(--warn); color: #1a1200; box-shadow: 0 0 18px rgba(var(--warn-rgb), .45); }
+.override-note { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 8px; background: rgba(var(--warn-rgb), .1); color: var(--warn); font-size: 13px; }
+tr.is-override td.num { box-shadow: inset 3px 0 0 var(--warn); }
 .targets .helper:empty { display: none; }
 .targets__extra { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--outline); }
 .targets__extra:empty { display: none; }

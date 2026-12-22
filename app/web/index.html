@@ -163,6 +163,15 @@
       <div class="targets__extra" id="targetsExtra"></div>
     </fieldset>
 
+    <div class="override" id="overrideRow" hidden>
+      <label class="check check--override">
+        <input type="checkbox" id="overrideBox">
+        <span class="check__box" aria-hidden="true"></span>
+        <span><strong>One-time policy override.</strong> <span id="overrideText"></span></span>
+      </label>
+      <p class="override__armed" id="overrideArmed" hidden>Override armed for this request only. It is recorded with your name and switches itself off when the entries change or the request is sent.</p>
+    </div>
+
     <label class="check" id="permConfirmRow" hidden>
       <input type="checkbox" id="permConfirm">
       <span class="check__box" aria-hidden="true"></span>
@@ -200,7 +209,7 @@
       <h2 class="card__title" id="polTitle">Never-block policy</h2>
       <span class="card__tools"><span class="muted" id="polMeta"></span><button class="btn btn--text btn--small" id="polEditBtn" type="button" hidden>Edit policy</button></span>
     </div>
-    <p class="helper">Anything that touches these ranges is refused here and again by the workflow before it reaches the feed. <span id="exemptNote" hidden>Ranges shown in green are allowed in the selected feed.</span></p>
+    <p class="helper">Anything that touches these ranges is refused here and again by the workflow before it reaches the feed. <span id="exemptNote" hidden>Ranges shown in green are allowed in the selected feed.</span> <span id="overrideNote" hidden>Ranges with a dashed amber outline can be overridden for one request in the selected feed.</span></p>
     <div class="policy" id="policy"></div>
   </section>
 
@@ -216,6 +225,7 @@
 <dialog class="dialog" id="reviewDialog" aria-labelledby="dlgTitle">
   <h2 class="dialog__title" id="dlgTitle">Review request</h2>
   <dl class="summary" id="summary"></dl>
+  <p class="override-note" id="reviewOverride" hidden></p>
   <pre class="preview" id="preview"></pre>
   <p class="helper" id="dlgHelp">Submitting writes to the feed immediately and records the request under your name.</p>
   <div class="actions">

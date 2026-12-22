@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as d:
     (store / "perm.txt").write_text("")
     access = tmp / "access.json"
     BOTH = {"roles": ["EDL.Operator", "EDL.Admin"]}
-    ACCESS = {"view": BOTH, "temp": BOTH, "perm": {"roles": ["EDL.Admin"]}, "isolation": BOTH, "purge": BOTH}
+    ACCESS = {"view": BOTH, "temp": BOTH, "perm": {"roles": ["EDL.Admin"]}, "perimeter": BOTH, "isolation": BOTH, "purge": BOTH}
     access.write_text(json.dumps(ACCESS))
     edl.ACCESS_PATH = access
     base = {"v": 1, "feed": "temp", "ttl_hours": 24, "category": "c2", "source": "siem", "ticket": "", "reason": "test"}
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as d:
     status, out = call("GET", "/api/me")
     me = json.loads(out)
     check("me reports user and permissions", status == 200 and me["user"] == "alice@example.edu"
-          and me["can"] == {"view": True, "purge": True, "temp": True, "perm": False, "isolation": True,
+          and me["can"] == {"view": True, "purge": True, "temp": True, "perm": False, "perimeter": True, "isolation": True,
                           "sources": False, "policy": False})
     check("page is served to a signed-in user", call("GET", "/")[0] == 200 and b"EDL" in call("GET", "/")[1])
     check("policy is served", json.loads(call("GET", "/policy.json")[1])["feeds"][0]["id"] == "temp")
@@ -270,10 +270,38 @@ with tempfile.TemporaryDirectory() as d:
     check("log is newest first and hides object ids",
           [r["id"] for r in records] == sorted((r["id"] for r in records), reverse=True) and all("oid" not in r for r in records))
     check("log records who and what", any(r["user"] == "carol@example.edu" and r["action"] == "edit" and r["feed"] == "perm" for r in records))
-    check("state is served", json.loads(call("GET", "/api/state")[1])["feeds"].keys() == {"temp", "perm", "isolation"})
+    check("state is served", json.loads(call("GET", "/api/state")[1])["feeds"].keys() == {"temp", "perm", "perimeter", "isolation"})
     check("health reports storage", json.loads(call("GET", "/api/health")[1])["ok"] is True)
 
     # A feed blob that does not exist yet is created, by a request or by the health check and timers.
+
+    # Perimeter: a permanent feed of its own, where the organization's ranges are allowed.
+    # Isolation's optional list ("Allow basic services"): the same entries, same expiry, in appexception.txt.
+    import ipaddress as _ip
+    _feeds = {f["id"]: f for f in json.loads((ROOT / "app/policy.json").read_text())["feeds"]}
+    org = [str(_ip.ip_network(_feeds["isolation"]["exempt"][0]).network_address + n) for n in (61, 62, 63)]
+    check("perimeter and the optional list are in the policy", _feeds["perimeter"]["ttl"] is False
+          and _feeds["perimeter"]["exempt"] == _feeds["isolation"]["exempt"]
+          and [t["id"] for t in _feeds["isolation"]["targets"] if t.get("optional")] == ["appexception"])
+    run("apply", tmp, "alice", {**base, "feed": "perimeter", "entries": [org[0], "45.155.88.1"]})
+    check("perimeter takes organization and outside addresses", blob("perimeter.txt") == org[0] + "\n45.155.88.1\n")
+    check("perimeter still refuses private ranges", run("check", tmp, "alice", {**base, "feed": "perimeter", "entries": ["10.1.2.3"]}) == "proceed=false")
+    check("the optional list alone is not a direction",
+          run("check", tmp, "alice", {**iso, "directions": ["appexception"], "entries": [org[1]]}) == "proceed=false")
+    check("the optional list is refused on other feeds",
+          run("check", tmp, "alice", {**base, "directions": ["appexception"], "entries": ["45.155.88.2"]}) == "proceed=false")
+    inbound_before = blob("isolationinbound.txt")
+    run("apply", tmp, "alice", {**iso, "directions": ["appexception", "inbound"], "entries": [org[1]]})
+    run("apply", tmp, "alice", {**iso, "directions": ["outbound"], "entries": [org[2]]})
+    check("ticked: listed in the direction and in appexception.txt",
+          blob("appexception.txt") == org[1] + "\n" and org[1] in blob("isolationinbound.txt") and org[1] not in blob("isolationoutbound.txt"))
+    check("not ticked: not in appexception.txt", org[2] in blob("isolationoutbound.txt") and org[2] not in blob("appexception.txt"))
+    _entry = [e for e in json.loads(ledger_path.read_text())["entries"] if e["ip"] == org[1]][-1]
+    check("the ledger records it with the same expiry", _entry["directions"] == ["inbound", "appexception"] and _entry["expires_at"])
+    run("apply", tmp, "alice", None, body=edit("isolation", remove=[org[1], org[2]]))
+    check("removing the entry removes it from appexception.txt too",
+          blob("appexception.txt") == "" and blob("isolationinbound.txt") == inbound_before)
+
     os.environ["EDL_BLOB_TEMP"] = "missing.txt"
     status, out = call("POST", "/api/requests", body={**base, "entries": ["45.155.205.233"]})
     check("missing feed blob is created by the request", status == 200 and (store / "missing.txt").read_text() == "45.155.205.233\n")

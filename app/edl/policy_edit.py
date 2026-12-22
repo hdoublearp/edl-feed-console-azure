@@ -142,6 +142,20 @@ def check(new, current):
             feed["exempt"] = clean
         else:
             feed.pop("exempt", None)
+        if f.get("targets"):
+            # Which lists a feed has cannot change. An optional one is a checkbox on the
+            # request form; its name and the help text beside it can.
+            sent_targets = s.get("targets") if isinstance(s.get("targets"), list) else []
+            sent_targets = {t.get("id"): t for t in sent_targets if isinstance(t, dict)}
+            targets = []
+            for t in f["targets"]:
+                t = dict(t)
+                if t.get("optional"):
+                    st = sent_targets.get(t["id"], t)
+                    t["label"] = _text(st.get("label"), f"The name of the {t['id']} option", 40)
+                    t["help"] = _text(st.get("help"), f"The help text of the {t['id']} option", 300, required=False)
+                targets.append(t)
+            feed["targets"] = targets
         feeds.append(feed)
     out["feeds"] = feeds
     try:

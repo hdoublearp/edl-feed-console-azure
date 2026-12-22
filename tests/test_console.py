@@ -185,6 +185,19 @@ with tempfile.TemporaryDirectory() as d:
     call("GET", "/api/me"), call("GET", "/api/policy")
     check("owner check is cached per user", arm["calls"] == before)
 
+    # A policy saved before Perimeter and the optional list existed gains them when it loads.
+    _old = copy.deepcopy(shipped)
+    _old["feeds"] = [f for f in _old["feeds"] if f["id"] != "perimeter"]
+    _iso = next(f for f in _old["feeds"] if f["id"] == "isolation")
+    _iso["targets"] = [t for t in _iso["targets"] if not t.get("optional")]
+    _iso["exempt"] = _iso["exempt"][:1]
+    del _iso["permanent_option"]
+    _got = core.Policy(_old).data["feeds"]
+    check("an older saved policy gains the new feed and option",
+          [f["id"] for f in _got] == ["temp", "perm", "isolation", "perimeter"] and _got[3]["exempt"] == _iso["exempt"] and _got[3]["ttl"] is False
+          and [t["id"] for t in _got[2]["targets"]] == ["inbound", "outbound", "appexception"] and _got[2]["permanent_option"] is True)
+    check("and is left alone when loaded again", core.Policy(_old).data["feeds"] == _got)
+
     def edited(**changes):
         p = copy.deepcopy(shipped)
         p.update(changes)
@@ -229,12 +242,20 @@ with tempfile.TemporaryDirectory() as d:
 
     check("before: the address is accepted", core.Policy.load().validate("45.155.1.9")[0] is True)
     renamed = [{**f, "label": "Short-term" if f["id"] == "temp" else f["label"], "ttl": False, "id": f["id"]} for f in shipped["feeds"]]
+    for _f in renamed:
+        if _f.get("targets"):      # an option's name and help text can change; which lists a feed has cannot
+            _f["targets"] = [{**t, "label": "Keep basics", "help": " Web and DNS stay open. ", "optional": False} if t.get("optional")
+                             else {**t, "label": "Sideways"} for t in _f["targets"]] + [{"id": "extra", "label": "Extra", "optional": True}]
     status, out = save(edited(protected=more, max_entries=250, feeds=renamed + [{"id": "extra", "label": "Extra", "ttl": True}],
                               version=99, something_else="ignored"))
     new = out.get("policy", {})
     check("policy saved as version 2", status == 200 and new["version"] == 2 and new["updated_by"] == "alice@example.edu" and new["max_entries"] == 250)
     check("policy: feeds can be renamed but not added or changed in kind",
-          [f["id"] for f in new["feeds"]] == ["temp", "perm", "isolation"] and new["feeds"][0]["label"] == "Short-term" and new["feeds"][0]["ttl"] is True)
+          [f["id"] for f in new["feeds"]] == ["temp", "perm", "perimeter", "isolation"] and new["feeds"][0]["label"] == "Short-term" and new["feeds"][0]["ttl"] is True)
+    _t = {t["id"]: t for t in next(f for f in new["feeds"] if f["id"] == "isolation")["targets"]}
+    check("policy: an option's name and help text can change, nothing else about a feed's lists",
+          list(_t) == ["inbound", "outbound", "appexception"] and _t["inbound"]["label"] == "Inbound"
+          and _t["appexception"] == {"id": "appexception", "label": "Keep basics", "optional": True, "help": "Web and DNS stay open."})
     check("policy: fields the editor does not offer are not taken", "something_else" not in new)
     check("policy: the validator follows at once", core.Policy.load().validate("45.155.1.9")[:2] == (False, "protected"))
     check("policy: the page gets the new version", call("GET", "/policy.json")[1]["version"] == 2)

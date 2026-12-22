@@ -27,6 +27,8 @@ os.environ.setdefault("EDL_BLOB_TEMP", "temporary.txt")
 os.environ.setdefault("EDL_BLOB_PERM", "permanent.txt")
 os.environ.setdefault("EDL_BLOB_ISOLATION_INBOUND", "isolationinbound.txt")
 os.environ.setdefault("EDL_BLOB_ISOLATION_OUTBOUND", "isolationoutbound.txt")
+os.environ.setdefault("EDL_BLOB_PERIMETER", "perimeter.txt")
+os.environ.setdefault("EDL_BLOB_ISOLATION_APPEXCEPTION", "appexception.txt")
 for name in ("temporary.txt", "permanent.txt"):  # these two must exist, as in Azure
     f = store / "ioc" / name
     f.parent.mkdir(parents=True, exist_ok=True)

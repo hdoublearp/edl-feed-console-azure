@@ -36,23 +36,46 @@ PREFIX_RE = re.compile(r"0|[1-9]\d{0,2}")
 
 # --------------------------------------------------------------------------- validation
 
-_shipped_options = None
+_shipped_feeds = None
 
 
 def inherit_feed_options(data):
     """A policy saved from the policy editor keeps the feeds as they were when it was
-    saved. Options added to the shipped policy later (permanent_option) are taken from
-    there for feeds that do not say."""
-    global _shipped_options
-    if _shipped_options is None:
+    saved. What the shipped policy gained later is taken from there: `permanent_option`
+    for feeds that do not say, optional targets a feed lacks, and whole feeds that are
+    missing. A new feed's exemptions are copied from the saved feed that had the same
+    exemptions in the shipped policy (Perimeter follows Isolation), and never name a
+    range that is not on this policy's never-block list."""
+    global _shipped_feeds
+    if _shipped_feeds is None:
         try:
-            shipped = json.loads(POLICY_PATH.read_text())
-            _shipped_options = {f["id"]: f.get("permanent_option") for f in shipped["feeds"]}
+            _shipped_feeds = json.loads(POLICY_PATH.read_text())["feeds"]
         except Exception:
-            _shipped_options = {}
-    for feed in data.get("feeds", []):
-        if "permanent_option" not in feed and _shipped_options.get(feed.get("id")):
+            _shipped_feeds = []
+    feeds = data.get("feeds")
+    if not isinstance(feeds, list):
+        return
+    mine = {f.get("id"): f for f in feeds if isinstance(f, dict)}
+    listed = {p.get("cidr") for p in data.get("protected", []) if isinstance(p, dict)}
+    for shipped in _shipped_feeds:
+        feed = mine.get(shipped["id"])
+        if feed is None:
+            feed = json.loads(json.dumps(shipped))
+            if shipped.get("exempt"):
+                like = next((mine[o["id"]] for o in _shipped_feeds if o["id"] in mine and o is not shipped
+                             and sorted(o.get("exempt", [])) == sorted(shipped["exempt"])), None)
+                exempt = [c for c in (like.get("exempt", []) if like else shipped["exempt"]) if c in listed]
+                if exempt:
+                    feed["exempt"] = exempt
+                else:
+                    feed.pop("exempt", None)
+            feeds.append(feed)
+            continue
+        if "permanent_option" not in feed and shipped.get("permanent_option"):
             feed["permanent_option"] = True
+        if isinstance(feed.get("targets"), list):
+            have = {t.get("id") for t in feed["targets"] if isinstance(t, dict)}
+            feed["targets"] += [dict(t) for t in shipped.get("targets", []) if t.get("optional") and t["id"] not in have]
 
 
 class Policy:
@@ -348,9 +371,17 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
+FEED_BLOB_DEFAULTS = {"PERIMETER": "perimeter.txt", "ISOLATION_APPEXCEPTION": "appexception.txt"}
+
+
 def feed_location(feed_id, target=None):
     key = f"EDL_BLOB_{feed_id.upper()}" + (f"_{target.upper()}" if target else "")
-    return os.environ["EDL_CONTAINER"], os.environ[key]
+    # Feeds added after a deployment was set up have a default name, so an existing
+    # deployment works without a new setting. An unset or empty setting means the default.
+    name = os.environ.get(key) or FEED_BLOB_DEFAULTS.get(key[len("EDL_BLOB_"):])
+    if not name:
+        raise KeyError(key)
+    return os.environ["EDL_CONTAINER"], name
 
 
 def sync_targets(store, feed, ips):
@@ -475,8 +506,11 @@ def parse_request(req, policy):
     if (not isinstance(directions, list) or any(not isinstance(d, str) for d in directions)
             or any(d not in allowed for d in directions)):
         raise Rejected("rejected", "Field `directions` names something this feed does not have.")
-    if allowed and not directions:
-        raise Rejected("rejected", "Choose at least one of: " + ", ".join(t["label"] for t in feed["targets"]) + ".")
+    # Optional targets (Isolation: "Allow basic services") are extra lists the same entries
+    # can also go to; they never satisfy the "choose at least one" rule by themselves.
+    required = [t for t in feed.get("targets", []) if not t.get("optional")]
+    if required and not any(t["id"] in directions for t in required):
+        raise Rejected("rejected", "Choose at least one of: " + ", ".join(t["label"] for t in required) + ".")
     return {
         "action": "add", "feed": feed, "ttl_hours": ttl, "values": values,
         "directions": [t for t in allowed if t in directions],

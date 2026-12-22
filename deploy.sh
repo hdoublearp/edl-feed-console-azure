@@ -475,7 +475,7 @@ seed_blobs() {
     --role "Storage Blob Data Contributor" --scope "$scope" --output none
   : > .empty-feed.txt
   ok=1
-  for blob in temporary.txt permanent.txt isolationinbound.txt isolationoutbound.txt; do
+  for blob in temporary.txt permanent.txt perimeter.txt isolationinbound.txt isolationoutbound.txt appexception.txt; do
     tries=0
     until [ "$(az storage blob exists --account-name "$STORAGE" -c "$EDL_FEED_CONTAINER" -n "$blob" --auth-mode login --query exists -o tsv 2>/dev/null)" = true ] \
        || az storage blob upload --account-name "$STORAGE" -c "$EDL_FEED_CONTAINER" -n "$blob" -f .empty-feed.txt \
@@ -556,7 +556,7 @@ bold "Done"
 note "Console:      https://$HOST   (from one of: $EDL_CONSOLE_CIDRS)"
 note "Health check: https://$HOST/api/health"
 note "Feed URLs for the firewall's External Dynamic Lists (type IP List):"
-for blob in temporary.txt permanent.txt isolationinbound.txt isolationoutbound.txt; do
+for blob in temporary.txt permanent.txt perimeter.txt isolationinbound.txt isolationoutbound.txt appexception.txt; do
   note "  https://$STORAGE.blob.core.windows.net/$EDL_FEED_CONTAINER/$blob"
 done
 note "A feed blob that is missing is created empty by the console itself."

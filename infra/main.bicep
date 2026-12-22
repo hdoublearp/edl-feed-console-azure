@@ -44,6 +44,8 @@ param blobTemp string = 'temporary.txt'
 param blobPerm string = 'permanent.txt'
 param blobIsolationInbound string = 'isolationinbound.txt'
 param blobIsolationOutbound string = 'isolationoutbound.txt'
+param blobPerimeter string = 'perimeter.txt'
+param blobIsolationAppException string = 'appexception.txt'
 
 @description('Source ranges allowed to open the console, e.g. your organization\'s public ranges. Everything else is refused before sign-in.')
 param allowedSourceCidrs array
@@ -341,6 +343,8 @@ resource site 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'EDL_BLOB_PERM', value: blobPerm }
         { name: 'EDL_BLOB_ISOLATION_INBOUND', value: blobIsolationInbound }
         { name: 'EDL_BLOB_ISOLATION_OUTBOUND', value: blobIsolationOutbound }
+        { name: 'EDL_BLOB_PERIMETER', value: blobPerimeter }
+        { name: 'EDL_BLOB_ISOLATION_APPEXCEPTION', value: blobIsolationAppException }
       ])
     }
   }

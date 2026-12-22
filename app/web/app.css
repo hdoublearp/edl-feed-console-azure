@@ -245,6 +245,14 @@ code { color: var(--primary); font-size: .92em; }
 .targets legend { padding: 0 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .targets__opts { display: flex; flex-wrap: wrap; gap: 10px 28px; }
 .targets .helper { margin-top: 10px; }
+.targets .helper:empty { display: none; }
+.targets__extra { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--outline); }
+.targets__extra:empty { display: none; }
+.opt { display: flex; align-items: center; gap: 10px; }
+.tip { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1px solid var(--outline-strong); border-radius: 50%; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1; cursor: help; }
+.tip:hover, .tip:focus-visible { border-color: var(--primary); color: var(--primary); outline: none; }
+.tip__text { position: absolute; z-index: 20; left: 50%; bottom: calc(100% + 9px); transform: translateX(-50%); width: max-content; max-width: min(320px, 72vw); padding: 9px 12px; border: 1px solid var(--outline-strong); border-radius: 8px; background: var(--surface-3); color: var(--on); font-size: 12.5px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); visibility: hidden; opacity: 0; transition: opacity .12s ease; pointer-events: none; }
+.tip:hover .tip__text, .tip:focus .tip__text { visibility: visible; opacity: 1; }
 .check--opt { margin-top: 0; padding: 4px 0; border: 0; background: none; align-items: center; }
 .check--opt .check__box { margin-top: 0; border-color: var(--primary); }
 .check--opt input:checked + .check__box { background: var(--primary); }

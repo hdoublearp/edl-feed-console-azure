@@ -181,7 +181,8 @@
     if (reason.length > policy.max_reason_length) out.push('Reason is too long');
     if (isPermanent() && !$('permConfirm').checked) out.push('Confirm the permanent block');
     const targets = currentFeed().targets || [];
-    if (targets.length && !chosenTargets().length) out.push('Choose ' + targets.map((t) => t.label).join(' or '));
+    const need = targets.filter((t) => !t.optional);
+    if (need.length && !chosenTargets().some((id) => need.some((t) => t.id === id))) out.push('Choose ' + need.map((t) => t.label).join(' or '));
     return out;
   }
 
@@ -234,6 +235,8 @@
     if (box.dataset.feed === feed.id) return;
     box.dataset.feed = feed.id;
     box.textContent = '';
+    const extra = $('targetsExtra');
+    extra.textContent = '';
     targets.forEach((t) => {
       const label = el('label', 'check check--opt');
       const input = document.createElement('input');
@@ -243,15 +246,31 @@
       const mark = el('span', 'check__box');
       mark.setAttribute('aria-hidden', 'true');
       label.append(input, mark, el('span', null, t.label));
-      box.appendChild(label);
+      if (!t.optional) { box.appendChild(label); return; }
+      // An optional list: the same entries also go there. Its help text comes from the policy.
+      const row = el('div', 'opt');
+      row.appendChild(label);
+      if (t.help) {
+        const tip = el('span', 'tip');
+        tip.tabIndex = 0;
+        tip.setAttribute('role', 'note');
+        tip.setAttribute('aria-label', 'About ' + t.label + ': ' + t.help);
+        const icon = el('span', 'tip__icon', '?');
+        icon.setAttribute('aria-hidden', 'true');
+        const text = el('span', 'tip__text', t.help);
+        text.setAttribute('aria-hidden', 'true');
+        tip.append(icon, text);
+        row.appendChild(tip);
+      }
+      extra.appendChild(row);
     });
-    $('targetsHelp').textContent = targets.length
+    $('targetsHelp').textContent = targets.some((t) => !t.optional)
       ? 'Required. Tick one or both; the entries are written to each list you tick.'
       : '';
   }
 
   function chosenTargets() {
-    return Array.from($('targets').querySelectorAll('input:checked')).map((i) => i.value);
+    return Array.from($('targetsRow').querySelectorAll('input:checked')).map((i) => i.value);
   }
 
   /* ---------- Request ---------- */
@@ -308,7 +327,7 @@
   function clearAll() {
     ['ips', 'reason', 'ticket'].forEach((id) => { $(id).value = ''; });
     $('permConfirm').checked = false;
-    $('targets').querySelectorAll('input').forEach((i) => { i.checked = false; });
+    $('targetsRow').querySelectorAll('input').forEach((i) => { i.checked = false; });
     runValidation();
   }
 
@@ -1107,6 +1126,7 @@
     $('purgeFeeds').textContent = policy.feeds.filter((f) => f.ttl).map((f) => f.label).join(', ');
     $('policy').textContent = '';
     renderPolicy();
+    $('targets').dataset.feed = '';
     onFeedChange();
     runValidation();
   }
@@ -1130,6 +1150,10 @@
       cols: [{ f: 'id', h: 'Feed', ro: true }, { f: 'label', h: 'Name', c: 'cell--m' }, { f: 'hint', h: 'Description', c: 'cell--l' },
         { f: 'exempt', h: 'Never-block ranges allowed in this feed', c: 'cell--m', list: true }],
       note: 'Feeds can be renamed here. A range allowed in a feed must match a never-block row exactly; separate several with commas.' },
+    { id: 'options', label: 'Options', fixed: true, dirtyKey: 'feeds',
+      rows: (d) => d.feeds.reduce((out, f) => out.concat((f.targets || []).filter((t) => t.optional)), []),
+      cols: [{ f: 'id', h: 'Option', ro: true }, { f: 'label', h: 'Checkbox name', c: 'cell--m' }, { f: 'help', h: 'Help text shown beside it', c: 'cell--l' }],
+      note: 'Extra checkboxes on the request form. The help text appears when the pointer rests on the ? beside the checkbox.' },
     { id: 'history', label: 'Versions', history: true, note: 'Every saved version is kept. Loading one puts it in the editor; it becomes active when you save.' },
   ];
   const copy = (o) => JSON.parse(JSON.stringify(o));
@@ -1143,9 +1167,10 @@
       b.type = 'button';
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(t.id === pe.tab));
-      const n = t.key ? pe.draft[t.key].length : t.history ? pe.history.length : null;
+      const n = t.rows ? t.rows(pe.draft).length : t.key ? pe.draft[t.key].length : t.history ? pe.history.length : null;
       if (n != null) b.appendChild(el('small', null, String(n)));
       if (t.key && JSON.stringify(pe.draft[t.key]) !== JSON.stringify(pe.orig[t.key])) b.classList.add('is-dirty');
+      if (t.rows && JSON.stringify(t.rows(pe.draft)) !== JSON.stringify(t.rows(pe.orig))) b.classList.add('is-dirty');
       if (t.form && ['max_entries', 'max_reason_length', 'allow_ipv6', 'min_prefix', 'default_ttl_hours'].some((k) => JSON.stringify(pe.draft[k]) !== JSON.stringify(pe.orig[k]))) b.classList.add('is-dirty');
       b.addEventListener('click', () => { pe.tab = t.id; pe.filter = ''; $('polFilter').value = ''; renderEditor(); });
       tabs.appendChild(b);
@@ -1169,7 +1194,7 @@
     $('polError').hidden = true;
     $('polForm').hidden = !tab.form;
     $('polAdd').hidden = !tab.key || !!tab.fixed;
-    $('polFilter').hidden = !tab.key;
+    $('polFilter').hidden = !tab.key && !tab.rows;
     $('polNote').textContent = tab.note;
     $('polEmpty').hidden = true;
     peChanged();
@@ -1208,7 +1233,7 @@
     tab.cols.forEach((c) => hr.appendChild(el('th', null, c.h)));
     hr.appendChild(el('th', null, ''));
     head.appendChild(hr);
-    const rows = pe.draft[tab.key];
+    const rows = tab.rows ? tab.rows(pe.draft) : pe.draft[tab.key];
     const q = pe.filter.trim().toLowerCase();
     const seen = {};
     rows.forEach((r) => { const k = String(r[tab.cols[0].f]).trim().toLowerCase(); seen[k] = (seen[k] || 0) + 1; });
@@ -1230,7 +1255,7 @@
         const mark = () => {
           const v = String(row[c.f] == null ? '' : row[c.f]).trim();
           const first = ci === 0 && !c.list;
-          td.classList.toggle('is-invalid', !!((!c.list && c.f !== 'group' && c.f !== 'hint' && !v) || (first && seen[v.toLowerCase()] > 1) || (c.num && !/^\d+$/.test(v))));
+          td.classList.toggle('is-invalid', !!((!c.list && c.f !== 'group' && c.f !== 'hint' && c.f !== 'help' && !v) || (first && seen[v.toLowerCase()] > 1) || (c.num && !/^\d+$/.test(v))));
         };
         input.addEventListener('input', () => {
           const v = input.value;
@@ -1267,6 +1292,11 @@
     const feeds = pe.orig.feeds.map((f) => Object.assign(copy(f), (old.feeds || []).filter((o) => o.id === f.id).map((o) => {
       const part = { label: o.label, hint: o.hint || '' };
       if (o.exempt) part.exempt = o.exempt;
+      // An optional list keeps its place; it takes the old name and help text.
+      if (f.targets) part.targets = f.targets.map((t) => {
+        const was = (o.targets || []).find((x) => x.id === t.id);
+        return t.optional && was ? Object.assign(copy(t), { label: was.label, help: was.help || '' }) : copy(t);
+      });
       return part;
     })[0] || {}));
     pe.draft = Object.assign(copy(pe.orig), copy(old), { feeds, version: pe.orig.version, updated_at: pe.orig.updated_at, updated_by: pe.orig.updated_by });

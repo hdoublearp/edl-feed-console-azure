@@ -237,6 +237,14 @@ The script decides that it created a storage account or perimeter from the previ
 
 ### Feed blobs
 
+The managed identity holds **Storage Blob Data Contributor** on the feed and ledger containers; the template assigns it. That role covers everything the console does to blobs: read, write and delete. Delete is used by one action only, removing an imported feed or an AS number, which removes that feed's blob. To check what the identity holds:
+
+```bash
+az role assignment list --assignee-object-id "$(az identity show -g edl-console-rg -n edl-console-ident --query principalId -o tsv)" --all --query "[].{role:roleDefinitionName, scope:scope}" -o table
+```
+
+If you replace the role with a custom one, it must include `Microsoft.Storage/storageAccounts/blobServices/containers/blobs/delete` as well as `read` and `write`; without delete, removing an imported or ASN feed fails with `AuthorizationPermissionMismatch` and the blob stays. With blob soft delete on, a removed feed's blob is kept, hidden, for the retention period. An immutability policy or legal hold on the feed container refuses deletes and overwrites, and the console cannot work on such a container.
+
 The console creates, empty, every feed blob that does not exist yet: the six fixed feeds (`temporary.txt`, `permanent.txt`, `perimeter.txt`, `isolationinbound.txt`, `isolationoutbound.txt`, `appexception.txt`, or the names in the `EDL_BLOB_...` settings; a deployment made before `perimeter.txt` and `appexception.txt` existed uses those two names without any new setting). It does so when the hourly and 5-minute timers run, when someone opens the health check (`/api/health`), and when a request adds to a feed whose blob is missing. A blob that exists is never replaced or emptied by this. So a new deployment needs no blobs uploaded, and a feed blob deleted by mistake comes back empty within five minutes. Its entries are not put back automatically: restore the deleted blob from the storage account's soft delete (7 days in an account `deploy.sh` created) if you need them.
 
 Because a missing blob is now created rather than refused, a mistyped `EDL_BLOB_...` setting no longer fails: it creates a blob under the mistyped name, which the firewall does not read. The health check lists what it created under `created`, and the Overview lists every feed blob with its name.

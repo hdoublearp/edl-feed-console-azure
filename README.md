@@ -11,7 +11,7 @@ Users sign in with their organization's Microsoft account. The console validates
 | Temporary IOC | `temporary.txt` | Chosen duration, 1 hour to 90 days | |
 | Permanent IOC | `permanent.txt` | Never | Needs a confirmation tick. |
 | Perimeter | `perimeter.txt` | Never | A permanent inbound block at the perimeter, for hosts that should be reachable over VPN only; the firewall rule that uses the list decides what that means. The organization's own ranges are allowed here, as in Isolation. Needs a confirmation tick. |
-| Isolation | `isolationinbound.txt`, `isolationoutbound.txt` | Chosen duration, or permanent | Each request must tick Inbound, Outbound or both. The organization's own ranges are allowed here and in no other feed. Choosing **Permanent** as the duration keeps the entry until someone removes it, and asks for a confirmation tick. |
+| Isolation | `isolationinbound.txt`, `isolationoutbound.txt` | Chosen duration, or permanent | Each request must tick Inbound, Outbound or both. The organization's own ranges are allowed here and in Perimeter, and in no other feed. Choosing **Permanent** as the duration keeps the entry until someone removes it, and asks for a confirmation tick. |
 
 The Isolation form also has an **Allow basic services** checkbox. Ticking it lists the same addresses in `appexception.txt` as well, with the same expiry, reason and requester; they leave that list when the entry expires or is removed. A firewall rule can use the list to keep chosen applications reachable for isolated hosts. The console does not know what that rule allows: the **?** beside the checkbox shows a help text that is a placeholder until you change it in the policy editor, on the **Options** tab.
 
